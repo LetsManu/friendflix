@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Manuel Weißböck
 # SPDX-License-Identifier: AGPL-3.0-or-later
 [versions]
-agp = "9.5.1"
+agp = "9.5.3"
 kotlin = "2.4.21"
 coreKtx = "1.19.1"
 junit = "4.13.2"
@@ -10,7 +10,7 @@ androidxTestRunner = "1.7.0"
 activityKtx = "1.12.4"
 datastore = "1.3.0"
 okhttp = "5.5.1"
-robolectric = "4.17"
+robolectric = "4.18.1"
 androidxTestCore = "1.7.0"
 espresso = "3.7.0"
 webkit = "1.17.1"
@@ -21,7 +21,7 @@ work = "2.12.0"
 playServicesCast = "23.0.0"
 # The Cast button (MediaRouteButton) and its device dialog need these; the same versions media3-cast resolves.
 appcompat = "1.8.0"
-mediarouter = "1.8.1"
+mediarouter = "1.9.0"
 
 [libraries]
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
