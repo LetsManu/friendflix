@@ -11,6 +11,7 @@ All notable changes, grouped by what you notice. Each release has its own sectio
 
 ### Fixed
 - **Security: OpenSSL in the backend, web, gateway and updater images updated** (CVE-2026-107494, CVE-2026-124709, both denial of service through QUIC): the images now take at least 3.5.10-r0 of `libssl3` and `libcrypto3`.
+- **Security: `ws` (the WebSocket library behind watch party and the TV remote) updated to 8.23.1** (CVE-2026-140009, memory exhaustion through unbounded automatic pongs).
 - **Security: the livetv image takes the Debian security fixes for zlib, zstd and PAM** (CVE-2026-85091, CVE-2026-124851, CVE-2025-6020) its base image does not have yet.
 
 ## [4.0.2] – Donut – 2026-11-24
