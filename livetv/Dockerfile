@@ -55,8 +55,12 @@ COPY --from=jellyfin-key /jellyfin.gpg /etc/apt/keyrings/jellyfin.gpg
 # jellyfin-ffmpeg7 from the Jellyfin repository (signed-by the checked key only; installs to /usr/lib/jellyfin-ffmpeg). Not
 # version-pinned: old versions vanish from the repository, same ruling as the Alpine packages of the other images.
 # libstdc++6 and libatomic1: the node binary links them; libsrt1.5-openssl: srtgate links it. Package lists and caches are dropped.
+# Security fixes the digest-pinned base does not have yet are taken from bookworm-security by naming the installed package (apt
+# upgrades it to the fixed version; a no-op once the base ships it, then remove it here): zlib1g (CVE-2026-85091), libzstd1
+# (CVE-2026-124851), libpam0g, libpam-modules, libpam-modules-bin, libpam-runtime (CVE-2025-6020).
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates libstdc++6 libatomic1 libsrt1.5-openssl \
+     zlib1g libzstd1 libpam0g libpam-modules libpam-modules-bin libpam-runtime \
   && echo 'deb [arch=amd64,arm64 signed-by=/etc/apt/keyrings/jellyfin.gpg] https://repo.jellyfin.org/debian bookworm main' > /etc/apt/sources.list.d/jellyfin.list \
   && apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends jellyfin-ffmpeg7 \
