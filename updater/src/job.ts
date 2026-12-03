@@ -3,6 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { StepError, type ImageInfo, type LivetvContainer, type Running } from './docker.js';
 import { FF_SERVICES, LIVETV_SERVICE, SELF_SERVICE, SHA_TAG_RE, channelTag, imageRepo, isDigest, pinnedRef, shaTag, type Channel, type LivetvOp } from './policy.js';
+import type { LivetvGpuError, LivetvGpuKind, LivetvGpuMode, OverlayWant } from './livetvGpu.js';
 import { MEDIA_ERRORS, MEDIA_STEPS, type MediaError, type MediaJobAction } from './mediaserver/types.js';
 import { LIVETV_ERRORS, type Job, type JobAction, type JobServiceResult, type JobState, type LivetvError, type LivetvState, type MediaState, type State, type StateStore, type StepName } from './state.js';
 
@@ -16,6 +17,12 @@ type Targets = Record<string, Target>;
 type LivetvPlan = 'off' | Target | LivetvError;
 /** prepareLivetv's answer when livetv's registry lookup failed: nothing about its image at the tag is known */
 const LIVETV_UNKNOWN = 'unknown' as const;
+
+/** what a fresh look at the graphics unit gave livetv's next start: the generated overlay written (applied) or none, and why not */
+export interface GpuPrepared { applied: LivetvGpuKind | null; gids: number[]; error: LivetvGpuError | null }
+/** the livetv graphics unit as /v1/status reports it (chosen = the admin saved a choice; manual = a compose file sets it and wins) */
+export interface GpuView { mode: LivetvGpuMode; chosen: boolean; applied: LivetvGpuKind | null; manual: LivetvGpuKind | null; error: LivetvGpuError | null }
+export type GpuResult = { ok: true; job: Job | null; gpu: GpuView } | { ok: false; error: 'busy' | 'no_target' | 'gpu_manual' };
 
 /** What a job needs from Docker (docker.ts in production, a fake in the tests). */
 export interface Ops {
@@ -50,6 +57,13 @@ export interface Ops {
   livetvContainer(): Promise<LivetvContainer | null>;
   /** enable only: backend and gateway sit on the livetv network (StepError compose_outdated / network_missing otherwise) */
   livetvNetwork(tag: string): Promise<void>;
+  /**
+   * right before livetv starts: the graphics unit for `mode` looked at afresh (render nodes and their groups, the NVIDIA runtime), the
+   * generated overlay written or removed; answers what compose will use. Absent: no GPU switch (livetv starts as its files say).
+   */
+  livetvGpu?(mode: LivetvGpuMode): Promise<GpuPrepared>;
+  /** the manual overlay the stack's compose files name (compose.livetv-gpu.yaml / compose.livetv-nvidia.yaml); null = none */
+  livetvGpuManual?(): LivetvGpuKind | null;
 }
 
 /** In-memory job log: our own fixed messages, tags, digests and error codes only (never command output, never a secret). */
@@ -154,6 +168,47 @@ export class Updater {
   get busy(): boolean { return this.current !== null; }
   /** the livetv state (docker.ts adds the livetv profile to every compose command while it is enabled) */
   get livetv(): LivetvState { return this.state.livetv; }
+  /** the generated GPU overlay compose must find for livetv (docker.ts reads it back against this); null = none */
+  get gpuWant(): OverlayWant | null {
+    const kind = this.state.livetvGpuApplied;
+    return kind ? { kind, gids: [...this.state.livetvGpuGids] } : null;
+  }
+  /** the overlay in the state directory was not its template: it is not used, livetv starts without it (and the page says why) */
+  gpuRefused(): void {
+    if (this.state.livetvGpuApplied === null && this.state.livetvGpuError === 'overlay_invalid') return;
+    this.state.livetvGpuApplied = null; this.state.livetvGpuGids = []; this.state.livetvGpuError = 'overlay_invalid';
+    this.persist();
+    this.log.add('livetv graphics unit: overlay_invalid (the generated file is not used)');
+  }
+  /** the livetv graphics unit for /v1/status */
+  gpuView(): GpuView {
+    const manual = this.ops.livetvGpuManual?.() ?? null;
+    return { mode: this.state.livetvGpu ?? 'off', chosen: this.state.livetvGpu !== null, applied: manual ? null : this.state.livetvGpuApplied, manual, error: manual ? null : this.state.livetvGpuError };
+  }
+
+  /**
+   * The graphics unit of livetv (Admin → Live-TV): stored; while livetv is enabled a `livetv-gpu` job recreates it with the choice
+   * (the enable's pull -> verify -> start -> health). A manual overlay in the compose files wins: refused (`gpu_manual`), nothing stored.
+   */
+  setLivetvGpu(mode: LivetvGpuMode): GpuResult {
+    if (this.current) return { ok: false, error: 'busy' };
+    if (this.ops.livetvGpuManual?.()) return { ok: false, error: 'gpu_manual' };
+    const channel = channelTag(this.state.channel, this.state.version);
+    const enabled = this.state.livetv === 'enabled';
+    if (enabled && !channel) return { ok: false, error: 'no_target' };
+    this.state.livetvGpu = mode;
+    // the old reason belongs to the old choice; the next start of livetv tells again
+    this.state.livetvGpuError = null;
+    this.persist();
+    this.log.add(`livetv graphics unit set to ${mode}`);
+    if (!enabled) return { ok: true, job: null, gpu: this.gpuView() };
+    const job = newJob('livetv-gpu', null, channel!, this.o.now());
+    this.state.lastJob = job;
+    this.persist();
+    this.log.add(`livetv-gpu (${channel}) started`);
+    this.current = this.livetvEnable(job).catch(() => undefined).finally(() => { this.current = null; });
+    return { ok: true, job: structuredClone(job), gpu: this.gpuView() };
+  }
   snapshot(): State { return structuredClone(this.state); }
   /** resolves when the running job (if any) is done */
   async idle(): Promise<void> { await this.current; }
@@ -367,7 +422,7 @@ export class Updater {
       // only once the core services were recreated: a core failure that restarted nothing leaves livetv as it was
       if (livetv === 'off') return;
       if (typeof livetv === 'string') return this.dropLivetv(livetv, tag);
-      try { await this.ops.tag(livetv.ref, livetv.image); await this.ops.up(tag, LIVETV); } catch { lt = null; await this.dropLivetv('restart_failed', tag); }
+      try { await this.ops.tag(livetv.ref, livetv.image); await this.upLivetv(tag); } catch { lt = null; await this.dropLivetv('restart_failed', tag); }
     };
     if (steps) await this.step(job, 'restart', restart); else await restart();
     const moved = Object.values(core).filter((t) => t.changed);
@@ -449,6 +504,42 @@ export class Updater {
     this.state.livetv = (await this.stopLivetv()) ? 'disabled' : 'stop_failed';
     this.persist();
     this.log.add(`livetv disabled: ${code} at ${tag}`);
+  }
+
+  /**
+   * `up` of livetv with the graphics unit the admin chose: a fresh look writes the generated overlay first (prepareGpu). When livetv
+   * does not start with it (a device Docker cannot hand over, no NVIDIA runtime after all), it is started again without it and the
+   * reason is kept (`gpu_unusable`): the graphics unit never keeps Live TV off. The next start tries the choice again.
+   */
+  private async upLivetv(tag: string): Promise<void> {
+    await this.prepareGpu();
+    try {
+      await this.ops.up(tag, LIVETV);
+    } catch (e) {
+      if (!this.state.livetvGpuApplied) throw e;
+      this.log.add('livetv did not start with the graphics unit: starting it without');
+      await this.ops.livetvGpu?.('off').catch(() => null);
+      this.setGpu({ applied: null, gids: [], error: 'gpu_unusable' });
+      await this.ops.up(tag, LIVETV);
+    }
+  }
+
+  /** the graphics unit for the next start of livetv (ops.livetvGpu); a look that fails leaves none (and says so when one was chosen) */
+  private async prepareGpu(): Promise<void> {
+    const look = this.ops.livetvGpu;
+    if (!look) return;
+    const mode = this.state.livetvGpu ?? 'off';
+    let r: GpuPrepared;
+    try { r = await look(mode); } catch { r = { applied: null, gids: [], error: mode === 'off' ? null : 'gpu_missing' }; }
+    this.setGpu(r);
+    if (mode !== 'off') this.log.add(`livetv graphics unit: ${r.applied ?? 'none'}${r.error ? ` (${r.error})` : ''}`);
+  }
+
+  private setGpu(r: GpuPrepared): void {
+    this.state.livetvGpuApplied = r.applied;
+    this.state.livetvGpuGids = r.applied === 'dri' ? [...r.gids] : [];
+    this.state.livetvGpuError = r.error;
+    this.persist();
   }
 
   /** compose stop + rm -f livetv; false (logged) when it did not go through */
@@ -641,7 +732,7 @@ export class Updater {
    * enable: the registry digest of livetv at the channel's tag -> pull by digest -> cosign verify -> its local tag moved ->
    * start (`up -d --no-deps --pull never livetv` with its profile) -> healthy within 2 min, then state enabled. A start that
    * fails or does not get healthy is stopped and removed again when livetv was not enabled before (the job ends rolled_back:
-   * "start failed, removed again"); an enabled one (a repair) is left as it is.
+   * "start failed, removed again"); an enabled one (a repair, or the `livetv-gpu` job of a new graphics unit) is left as it is.
    */
   private async livetvEnable(job: Job): Promise<void> {
     await this.reconcileLivetv();
@@ -662,7 +753,7 @@ export class Updater {
       return this.finishJob(job, 'failed', (e as StepError).code);
     }
     try {
-      await this.step(job, 'restart', async () => { await this.ops.tag(t.ref, t.image); await this.ops.up(job.to, LIVETV); });
+      await this.step(job, 'restart', async () => { await this.ops.tag(t.ref, t.image); await this.upLivetv(job.to); });
       await this.step(job, 'health', async () => { if (!(await this.waitLivetv())) throw new StepError('unhealthy'); });
     } catch (e) {
       const code = (e as StepError).code;

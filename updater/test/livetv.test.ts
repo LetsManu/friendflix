@@ -1,12 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Manuel Weißböck
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Docker, StepError, type Program, type Runner } from '../src/docker.js';
 import { Updater } from '../src/job.js';
+import { GpuOverlay, OVERLAY_FILE, type GpuHardware } from '../src/livetvGpu.js';
 import { FF_SERVICES, HEALTH_SERVICES, IMAGE_OF, LIVETV_SERVICE, expectedImage, ffServices, healthServices, parseLivetvBody } from '../src/policy.js';
 import { ReplayCache, deriveKey, sign } from '../src/protocol.js';
 import { dockerOps, handler, livetvView, status } from '../src/server.js';
@@ -76,6 +79,8 @@ interface WorldOpts {
   livetvEvilImage?: boolean;
   /** called when `compose stop` runs (before it changes anything) */
   onStop?: () => void;
+  /** `compose up` fails while it carries a generated GPU overlay (a device Docker cannot hand over) */
+  gpuUpFails?: boolean;
 }
 
 /**
@@ -160,6 +165,7 @@ function world(o: WorldOpts = {}) {
         return ok();
       }
       case 'up': {
+        if (o.gpuUpFails && args.some((a) => a.endsWith('/livetv-gpu.generated.yaml'))) return { code: 1, stdout: '', stderr: 'error gathering device information' };
         for (const x of args.slice(args.lastIndexOf('never') + 1)) {
           const c2 = tags.get(`${repoOf(x)}:${tag}`);
           if (!c2) return { code: 1, stdout: '', stderr: `No such image: ${repoOf(x)}:${tag}` };
@@ -237,13 +243,25 @@ async function release(m: { w: { waiting: boolean; release: () => void } }): Pro
   m.w.release();
 }
 
-function make(o: WorldOpts = {}, init: Partial<State> = {}) {
+/** the GPU switch as start() wires it: the overlay store (a temp state directory) and the host's render nodes / NVIDIA runtime */
+interface GpuWiring { dir: string; hw: GpuHardware; files?: string[] }
+
+function make(o: WorldOpts = {}, init: Partial<State> = {}, gpu?: GpuWiring) {
   const wd = world(o);
   let t = 1_760_800_000_000;
   let u: Updater | null = null;
-  const docker = new Docker({ projectDir: '/srv/friendflix', files: ['compose.prod.yaml'], repo: 'LetsManu/friendflix', dockerHost: 'tcp://docker-proxy:2375', livetv: () => u?.livetv === 'enabled' }, wd.run);
+  const overlay = gpu ? new GpuOverlay(gpu.dir) : null;
+  const gpuPath = () => {
+    if (!overlay || !u) return null;
+    const r = overlay.check(u.gpuWant);
+    if (r && 'error' in r) { u.gpuRefused(); return null; }
+    return r?.path ?? null;
+  };
+  const docker = new Docker({ projectDir: '/srv/friendflix', files: gpu?.files ?? ['compose.prod.yaml'], repo: 'LetsManu/friendflix', dockerHost: 'tcp://docker-proxy:2375', livetv: () => u?.livetv === 'enabled',
+    livetvGpu: gpuPath }, wd.run);
   const store = memoryStore({ ...DEFAULT_STATE, ...init });
-  u = new Updater(dockerOps(docker, 'http://backend:3000/health', wd.health), store, { healthTimeoutMs: 20_000, healthIntervalMs: 5_000, now: () => t, sleep: async (ms) => { t += ms; } });
+  u = new Updater(dockerOps(docker, 'http://backend:3000/health', wd.health, undefined, overlay && gpu ? { overlay, detect: async () => gpu.hw } : undefined), store,
+    { healthTimeoutMs: 20_000, healthIntervalMs: 5_000, now: () => t, sleep: async (ms) => { t += ms; } });
   return { ...wd, docker, store, u, elapsed: () => t - 1_760_800_000_000 };
 }
 type Made = ReturnType<typeof make>;
@@ -779,7 +797,7 @@ describe('livetv HTTP API and status', () => {
   it('status reports livetv', async () => {
     m = make({ livetv: { state: 'running', health: 'healthy' } }, { livetv: 'enabled' });
     const b = await (await call('GET', '/v1/status')).json();
-    expect(b.livetv).toEqual({ state: 'enabled', container: 'running', error: null });
+    expect(b.livetv).toEqual({ state: 'enabled', container: 'running', error: null, gpu: { mode: 'off', chosen: false, applied: null, manual: null, error: null } });
     // the view: running, any other state = exited, none = null; a Docker failure = null
     let t = 0;
     const v = (state: string | null) => livetvView({ livetvContainer: async () => (state ? { service: 'livetv', name: 'x', state, health: '', image: null } : null) }, 10_000, () => t);
@@ -798,7 +816,7 @@ describe('livetv HTTP API and status', () => {
     // without a probe (older wiring): the state alone; a livetv a job disabled says why
     const d = make({}, { livetv: 'disabled', livetvError: 'unhealthy' });
     const s = await status({ updater: d.u, verifier: { key, cache: new ReplayCache(), notBefore: 0 }, services: async () => [], self: { version: null, sha: null } });
-    expect(s.livetv).toEqual({ state: 'disabled', container: null, error: 'unhealthy' });
+    expect(s.livetv).toEqual({ state: 'disabled', container: null, error: 'unhealthy', gpu: { mode: 'off', chosen: false, applied: null, manual: null, error: null } });
   });
 });
 
@@ -875,7 +893,7 @@ describe('livetv inside updates: re-review', () => {
     expect(m.w.livetv).toBeNull();
     // the status shows it
     const s = await status({ updater: make({}, { livetv: 'stop_failed', livetvError: 'unhealthy' }).u, verifier: { key: deriveKey('x'.repeat(20)), cache: new ReplayCache(), notBefore: 0 }, services: async () => [], self: { version: null, sha: null } });
-    expect(s.livetv).toEqual({ state: 'stop_failed', container: null, error: 'unhealthy' });
+    expect(s.livetv).toEqual({ state: 'stop_failed', container: null, error: 'unhealthy', gpu: { mode: 'off', chosen: false, applied: null, manual: null, error: null } });
     expect(sanitize({ livetv: 'stop_failed' }).livetv).toBe('stop_failed');
   });
 
@@ -1026,5 +1044,201 @@ describe('updates by digest on the real command lines', () => {
     await u.idle();
     expect(u.snapshot().lastJob).toMatchObject({ state: 'failed', error: 'registry_failed', steps: { pull: 'failed' } });
     expect(changing({ ...down, docker, store: memoryStore(), u, elapsed: () => 0 })).toEqual([]);
+  });
+});
+
+describe('the livetv graphics unit (Admin → Live-TV → Einstellungen)', () => {
+  const tmp = () => mkdtempSync(join(tmpdir(), 'ff-livetv-gpu-'));
+  const ON = { livetv: { state: 'running', health: 'healthy' } } as const;
+  const DRI: GpuHardware = { dri: [{ gid: 44 }, { gid: 993 }, { gid: 44 }], nvidia: false };
+  /** the compose commands with the generated overlay, and the sub-commands they ran */
+  const withOverlay = (m: Made, file: string) => m.calls.filter((c) => c.args.includes(file)).map(sub);
+
+  it('livetv enabled: a livetv-gpu job pulls, verifies and recreates livetv with the overlay (every render group, never twice)', async () => {
+    const dir = tmp(), file = join(dir, OVERLAY_FILE);
+    const m = make(ON, { livetv: 'enabled', current: 'latest' }, { dir, hw: DRI });
+    const r = m.u.setLivetvGpu('dri');
+    expect(r).toMatchObject({ ok: true, job: { action: 'livetv-gpu', state: 'running', to: 'latest' }, gpu: { mode: 'dri', chosen: true } });
+    await m.u.idle();
+    expect(m.store.state.lastJob).toMatchObject({ action: 'livetv-gpu', state: 'succeeded', error: null, steps: { pull: 'ok', verify: 'ok', restart: 'ok', health: 'ok', rollback: 'skipped' } });
+    expect(m.store.state).toMatchObject({ livetv: 'enabled', livetvGpu: 'dri', livetvGpuApplied: 'dri', livetvGpuGids: [44, 993], livetvGpuError: null });
+    expect(readFileSync(file, 'utf8')).toMatch(/\nservices:\n {2}livetv:\n {4}devices: \["\/dev\/dri:\/dev\/dri"\]\n {4}group_add: \["44", "993"\]\n$/);
+    // the same pull -> verify -> start as an enable; only the start carries the overlay, as the last -f
+    expect(changing(m)).toEqual([`docker pull --quiet ${ref('livetv', 'b')}`, `${COSIGN} ${ref('livetv', 'b')}`, `docker image tag ${ref('livetv', 'b')} ${LTV}:latest`,
+      `docker compose --project-directory /srv/friendflix -f /srv/friendflix/compose.prod.yaml -f ${file} --profile updater --profile livetv --ansi never up -d --no-deps --pull never livetv`]);
+    expect(logged(m, 'livetv graphics unit: dri')).toBe(true);
+    expect(m.u.gpuView()).toEqual({ mode: 'dri', chosen: true, applied: 'dri', manual: null, error: null });
+  });
+
+  it('the overlay follows only the commands that render or start livetv: never a listing, the core services or a stop', async () => {
+    const dir = tmp(), file = join(dir, OVERLAY_FILE);
+    const m = make(ON, { livetv: 'enabled', current: 'latest' }, { dir, hw: DRI });
+    m.u.setLivetvGpu('dri');
+    await m.u.idle();
+    m.calls.length = 0;
+    // an update to build c: livetv's config and start carry it, the core services' config and start do not
+    m.u.start('update');
+    await m.u.idle();
+    expect(m.store.state.lastJob).toMatchObject({ action: 'update', state: 'succeeded' });
+    expect(withOverlay(m, file)).toEqual(['config', 'up']);
+    expect(m.calls.filter((c) => sub(c) === 'config').length).toBe(2);
+    expect(m.calls.filter((c) => sub(c) === 'up' && !c.args.includes(file)).map((c) => c.args.at(-1))).toEqual(['web']);
+    expect(m.calls.filter((c) => sub(c) === 'ps').every((c) => !c.args.includes(file))).toBe(true);
+    m.calls.length = 0;
+    await m.docker.stop(['livetv']);
+    await m.docker.rm(['livetv']);
+    expect(withOverlay(m, file)).toEqual([]);
+  });
+
+  it('livetv not enabled: the choice is only stored; the next enable applies it (NVIDIA: the reservation of compose.livetv-nvidia.yaml)', async () => {
+    const dir = tmp(), file = join(dir, OVERLAY_FILE);
+    const m = make({}, { livetv: 'disabled' }, { dir, hw: { dri: [], nvidia: true } });
+    expect(m.u.setLivetvGpu('nvidia')).toEqual({ ok: true, job: null, gpu: { mode: 'nvidia', chosen: true, applied: null, manual: null, error: null } });
+    expect(m.calls.filter((c) => c.program === 'docker' && sub(c) !== 'ps')).toEqual([]);
+    expect(m.store.state.livetvGpu).toBe('nvidia');
+    m.u.startLivetv({ op: 'enable' });
+    await m.u.idle();
+    expect(m.store.state).toMatchObject({ livetv: 'enabled', livetvGpuApplied: 'nvidia', livetvGpuGids: [], livetvGpuError: null });
+    expect(withOverlay(m, file)).toEqual(['up']);
+    const manual = readFileSync(new URL('../../compose.livetv-nvidia.yaml', import.meta.url), 'utf8');
+    expect(readFileSync(file, 'utf8').slice(readFileSync(file, 'utf8').indexOf('services:'))).toBe(manual.slice(manual.indexOf('services:')));
+  });
+
+  it('a manual overlay in the compose files wins: the switch is refused, nothing is generated', async () => {
+    const dir = tmp(), file = join(dir, OVERLAY_FILE);
+    const m = make(ON, { livetv: 'enabled', current: 'latest', livetvGpu: 'nvidia' }, { dir, hw: { dri: [], nvidia: true }, files: ['compose.prod.yaml', 'compose.livetv-gpu.yaml'] });
+    expect(m.u.setLivetvGpu('dri')).toEqual({ ok: false, error: 'gpu_manual' });
+    expect(m.store.state.livetvGpu).toBe('nvidia');
+    expect(m.u.gpuView()).toEqual({ mode: 'nvidia', chosen: true, applied: null, manual: 'dri', error: null });
+    m.u.startLivetv({ op: 'enable' });
+    await m.u.idle();
+    expect(m.store.state.lastJob).toMatchObject({ state: 'succeeded' });
+    expect(existsSync(file)).toBe(false);
+    expect(m.calls.some((c) => c.args.includes(file))).toBe(false);
+    expect(m.store.state.livetvGpuApplied).toBeNull();
+  });
+
+  it('no /dev/dri render node, a node only for group 0, no NVIDIA runtime: livetv starts without the overlay and the code says why', async () => {
+    for (const [mode, hw, code] of [['dri', { dri: [], nvidia: true }, 'gpu_missing'], ['dri', { dri: [{ gid: 0 }], nvidia: false }, 'gpu_group'], ['nvidia', { dri: [{ gid: 44 }], nvidia: false }, 'nvidia_missing']] as const) {
+      const dir = tmp(), file = join(dir, OVERLAY_FILE);
+      const m = make({}, { livetv: 'disabled', livetvGpu: mode }, { dir, hw });
+      m.u.startLivetv({ op: 'enable' });
+      await m.u.idle();
+      expect(m.store.state.lastJob, code).toMatchObject({ action: 'livetv-enable', state: 'succeeded' });
+      expect(m.store.state, code).toMatchObject({ livetv: 'enabled', livetvGpuApplied: null, livetvGpuError: code });
+      expect(m.calls.filter((c) => sub(c) === 'up').length, code).toBe(1);
+      expect(m.calls.some((c) => c.args.includes(file)), code).toBe(false);
+      expect(logged(m, `livetv graphics unit: none (${code})`), code).toBe(true);
+    }
+  });
+
+  it('livetv that does not start with the overlay is started again without it (gpu_unusable); the next start tries the choice again', async () => {
+    const dir = tmp(), file = join(dir, OVERLAY_FILE);
+    const m = make({ gpuUpFails: true }, { livetv: 'disabled', livetvGpu: 'dri' }, { dir, hw: DRI });
+    m.u.startLivetv({ op: 'enable' });
+    await m.u.idle();
+    expect(m.store.state.lastJob).toMatchObject({ state: 'succeeded' });
+    expect(m.store.state).toMatchObject({ livetv: 'enabled', livetvGpuApplied: null, livetvGpuGids: [], livetvGpuError: 'gpu_unusable' });
+    expect(m.calls.filter((c) => sub(c) === 'up').map((c) => c.args.includes(file))).toEqual([true, false]);
+    expect(existsSync(file)).toBe(false);
+    expect(logged(m, 'livetv did not start with the graphics unit: starting it without')).toBe(true);
+  });
+
+  it('a tampered overlay is never handed to compose: overlay_invalid, and the next start writes the template again', async () => {
+    const dir = tmp(), file = join(dir, OVERLAY_FILE);
+    const m = make(ON, { livetv: 'enabled', current: 'latest' }, { dir, hw: DRI });
+    m.u.setLivetvGpu('dri');
+    await m.u.idle();
+    const good = readFileSync(file, 'utf8');
+    writeFileSync(file, good.replace('group_add', 'privileged: true\n    group_add'));
+    m.calls.length = 0;
+    await m.docker.up('latest', ['livetv']);
+    expect(m.calls.some((c) => c.args.includes(file))).toBe(false);
+    expect(m.u.gpuView()).toMatchObject({ applied: null, error: 'overlay_invalid' });
+    expect(logged(m, 'livetv graphics unit: overlay_invalid (the generated file is not used)')).toBe(true);
+    // the next job's start looks again and writes the template
+    m.u.setLivetvGpu('dri');
+    await m.u.idle();
+    expect(readFileSync(file, 'utf8')).toBe(good);
+    expect(m.u.gpuView()).toMatchObject({ applied: 'dri', error: null });
+  });
+
+  it('off removes the overlay at the next start; busy and no target are refused', async () => {
+    const dir = tmp(), file = join(dir, OVERLAY_FILE);
+    const m = make({ ...ON, gate: true }, { livetv: 'enabled', current: 'latest', livetvGpu: 'dri' }, { dir, hw: DRI });
+    m.u.startLivetv({ op: 'enable' });
+    expect(m.u.setLivetvGpu('off')).toEqual({ ok: false, error: 'busy' });
+    await release(m);
+    await m.u.idle();
+    expect(existsSync(file)).toBe(true);
+    m.u.setLivetvGpu('off');
+    await release(m);
+    await m.u.idle();
+    expect(existsSync(file)).toBe(false);
+    expect(m.store.state).toMatchObject({ livetvGpu: 'off', livetvGpuApplied: null, livetvGpuError: null });
+    expect(make(ON, { livetv: 'enabled', channel: 'pinned', version: null }, { dir, hw: DRI }).u.setLivetvGpu('dri')).toEqual({ ok: false, error: 'no_target' });
+  });
+
+  it('the recorded compose files decide what is manual (the labels of the backend container)', async () => {
+    const wd = world({ labels: { ...LABELS, 'com.docker.compose.project.config_files': '/srv/friendflix/compose.prod.yaml,/srv/friendflix/compose.livetv-nvidia.yaml' } });
+    const docker = new Docker({ projectDir: '/srv/friendflix', files: ['compose.prod.yaml'], autoFiles: true, repo: 'LetsManu/friendflix', dockerHost: 'tcp://docker-proxy:2375', livetvGpu: () => '/state/livetv-gpu.generated.yaml' }, wd.run);
+    expect(docker.manualGpu()).toBeNull();
+    await docker.stackInfo();
+    expect(docker.manualGpu()).toBe('nvidia');
+    // the files name it: no generated overlay on any command
+    await docker.refreshFiles();
+    await docker.up('latest', ['livetv']);
+    expect(wd.calls.some((c) => c.args.includes('/state/livetv-gpu.generated.yaml'))).toBe(false);
+    // a path inside the project directory or one that is not plain is never passed
+    for (const bad of ['/srv/friendflix/livetv-gpu.generated.yaml', '/state/../etc/x.yaml', 'state/x.yaml', '/state/x.yml;id']) {
+      const w2 = world();
+      await new Docker({ projectDir: '/srv/friendflix', files: ['compose.prod.yaml'], repo: 'LetsManu/friendflix', dockerHost: 'tcp://docker-proxy:2375', livetvGpu: () => bad }, w2.run).up('latest', ['livetv']);
+      expect(w2.calls[0]!.args.filter((a) => a === '-f').length, bad).toBe(1);
+    }
+  });
+
+  it('POST /v1/livetv {op: gpu}: exactly a mode; 200 stored, 202 with the job, 409 for a manual overlay; status reports it', async () => {
+    const key = deriveKey('livetv-gpu-secret-0123456789');
+    const dir = tmp();
+    let m = make({}, { livetv: 'disabled' }, { dir, hw: DRI });
+    const app = handler({ get updater() { return m.u; }, verifier: { key, cache: new ReplayCache(), notBefore: Date.now() - 1000 }, services: async () => [], self: { version: null, sha: null } } as never);
+    const server = createServer((req, res) => { void app(req, res); });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const call = (body: string) => fetch(`${base}/v1/livetv`, { method: 'POST', body, headers: { ...sign(key, 'POST', '/v1/livetv', body), 'content-type': 'application/json' } });
+    try {
+      for (const b of ['{"op":"gpu"}', '{"op":"gpu","mode":"amd"}', '{"op":"gpu","mode":"dri","gid":0}', '{"op":"gpu","mode":"/dev/dri"}', '{"op":"gpu","mode":["dri"]}']) {
+        expect((await call(b)).status, b).toBe(400);
+      }
+      const stored = await call('{"op":"gpu","mode":"dri"}');
+      expect(stored.status).toBe(200);
+      expect(await stored.json()).toEqual({ gpu: { mode: 'dri', chosen: true, applied: null, manual: null, error: null } });
+      m = make({ ...ON, gate: true }, { livetv: 'enabled', current: 'latest' }, { dir, hw: DRI });
+      const started = await call('{"op":"gpu","mode":"dri"}');
+      expect(started.status).toBe(202);
+      expect((await started.json()).job).toMatchObject({ action: 'livetv-gpu', state: 'running' });
+      expect(await (await call('{"op":"gpu","mode":"off"}')).json()).toEqual({ error: 'busy' });
+      await release(m);
+      await m.u.idle();
+      const s = await status({ updater: m.u, verifier: { key, cache: new ReplayCache(), notBefore: 0 }, services: async () => [], self: { version: null, sha: null } });
+      expect(s.livetv.gpu).toEqual({ mode: 'dri', chosen: true, applied: 'dri', manual: null, error: null });
+      m = make(ON, { livetv: 'enabled' }, { dir, hw: DRI, files: ['compose.prod.yaml', 'compose.livetv-nvidia.yaml'] });
+      const manual = await call('{"op":"gpu","mode":"off"}');
+      expect([manual.status, await manual.json()]).toEqual([409, { error: 'gpu_manual' }]);
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+
+  it('parseLivetvBody takes {op: gpu, mode} with one of three modes; the state file is re-checked field by field', () => {
+    for (const mode of ['off', 'dri', 'nvidia'] as const) expect(parseLivetvBody({ op: 'gpu', mode })).toEqual({ op: 'gpu', mode });
+    for (const bad of [{ op: 'gpu' }, { op: 'gpu', mode: 'DRI' }, { op: 'gpu', mode: 'dri', x: 1 }, { op: 'gpu', mode: null }]) expect(parseLivetvBody(bad), JSON.stringify(bad)).toBeNull();
+    expect(sanitize({ livetvGpu: 'nvidia', livetvGpuApplied: 'dri', livetvGpuGids: [44, 993], livetvGpuError: 'gpu_unusable' })).toMatchObject({ livetvGpu: 'nvidia', livetvGpuApplied: 'dri', livetvGpuGids: [44, 993], livetvGpuError: 'gpu_unusable' });
+    // gid 0, a repeat, too many, a string: no gids, so nothing counts as applied; unknown values fall back
+    for (const gids of [[0], [44, 44], [1, 2, 3, 4, 5], ['44'], [70000]]) {
+      expect(sanitize({ livetvGpuApplied: 'dri', livetvGpuGids: gids }), JSON.stringify(gids)).toMatchObject({ livetvGpuApplied: null, livetvGpuGids: [] });
+    }
+    expect(sanitize({ livetvGpu: 'amd', livetvGpuApplied: 'vaapi', livetvGpuError: 'x' })).toMatchObject({ livetvGpu: null, livetvGpuApplied: null, livetvGpuError: null });
+    expect(sanitize({ livetvGpuApplied: 'nvidia', livetvGpuGids: [44] })).toMatchObject({ livetvGpuApplied: 'nvidia', livetvGpuGids: [] });
   });
 });

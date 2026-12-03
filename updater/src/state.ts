@@ -7,11 +7,13 @@ import { parseMediaBody } from './mediaserver/parse.js';
 import { checkBasePath } from './mediaserver/paths.js';
 import { BACKUP_ID_RE, KINDS, MEDIA_ERRORS, MEDIA_JOB_ACTIONS, MEDIA_STEPS, type BackupMeta, type BackupTag, type Desired, type Folder, type HdrResult, type Kind, type MediaError, type MediaJobAction, type MediaStep, type MoveState, type RecordedSource, MOVE_STAGES } from './mediaserver/types.js';
 import { CHANNELS, SHA_TAG_RE, VERSION_RE, isTag, type Channel } from './policy.js';
+import { LIVETV_GPU_ERRORS, LIVETV_GPU_MODES, validGids, type LivetvGpuError, type LivetvGpuKind, type LivetvGpuMode } from './livetvGpu.js';
 
 export type StepName = 'pull' | 'verify' | 'restart' | 'health' | 'rollback';
 export type StepState = 'pending' | 'running' | 'ok' | 'failed' | 'skipped';
-export type JobAction = 'update' | 'rollback' | 'self-update' | 'livetv-enable' | 'livetv-disable' | 'livetv-remove' | MediaJobAction;
-const JOB_ACTIONS: readonly JobAction[] = ['update', 'rollback', 'self-update', 'livetv-enable', 'livetv-disable', 'livetv-remove', ...MEDIA_JOB_ACTIONS];
+/** livetv-gpu: livetv recreated with the graphics unit chosen in Admin → Live-TV (the enable's pull -> verify -> start -> health) */
+export type JobAction = 'update' | 'rollback' | 'self-update' | 'livetv-enable' | 'livetv-disable' | 'livetv-remove' | 'livetv-gpu' | MediaJobAction;
+const JOB_ACTIONS: readonly JobAction[] = ['update', 'rollback', 'self-update', 'livetv-enable', 'livetv-disable', 'livetv-remove', 'livetv-gpu', ...MEDIA_JOB_ACTIONS];
 /**
  * the optional livetv service: enabled (the updater started it; it follows every update), disabled (container removed), absent
  * (never enabled or removed with its image), stop_failed (a job disabled it but could not stop its container: the next job
@@ -115,12 +117,24 @@ export interface State {
   livetvError: LivetvError | null;
   /** the image id the livetv container last ran (recorded when it got healthy): `remove` deletes it even after a disable */
   livetvImage: string | null;
+  /**
+   * the graphics unit the admin chose for livetv (livetvGpu.ts; null = never chosen, which is off). Kept across disable and remove:
+   * every later start of livetv (enable, update, rollback) applies it again.
+   */
+  livetvGpu: LivetvGpuMode | null;
+  /** what the last start of livetv was given by the generated overlay (null = none: off, a manual overlay, or not usable) */
+  livetvGpuApplied: LivetvGpuKind | null;
+  /** the render group ids the dri overlay carries (empty otherwise) */
+  livetvGpuGids: number[];
+  /** why the chosen graphics unit is not used (null = it is, or none was chosen) */
+  livetvGpuError: LivetvGpuError | null;
   lastJob: Job | null;
   /** the managed media server (spec "Lifecycle") */
   media: MediaState;
 }
 
-export const DEFAULT_STATE: State = { channel: 'stable', version: null, current: null, previous: null, previousDigests: null, livetv: 'absent', livetvError: null, livetvImage: null, lastJob: null, media: DEFAULT_MEDIA };
+export const DEFAULT_STATE: State = { channel: 'stable', version: null, current: null, previous: null, previousDigests: null, livetv: 'absent', livetvError: null, livetvImage: null,
+  livetvGpu: null, livetvGpuApplied: null, livetvGpuGids: [], livetvGpuError: null, lastJob: null, media: DEFAULT_MEDIA };
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const DIGEST_REF = /^ghcr\.io\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/;
@@ -300,8 +314,22 @@ export function sanitize(raw: unknown): State {
     livetv: LIVETV_STATES.find((v) => v === o.livetv) ?? 'absent',
     livetvError: LIVETV_ERRORS.find((v) => v === o.livetvError) ?? null,
     livetvImage: typeof o.livetvImage === 'string' && /^sha256:[0-9a-f]{64}$/.test(o.livetvImage) ? o.livetvImage : null,
+    ...sanitizeGpu(o),
     lastJob: sanitizeJob(o.lastJob),
     media: sanitizeMedia(o.media),
+  };
+}
+
+/** the livetv GPU fields; an applied dri overlay needs valid gids (else nothing counts as applied) */
+function sanitizeGpu(o: Record<string, unknown>): Pick<State, 'livetvGpu' | 'livetvGpuApplied' | 'livetvGpuGids' | 'livetvGpuError'> {
+  const gids = Array.isArray(o.livetvGpuGids) && validGids(o.livetvGpuGids as number[]) ? [...(o.livetvGpuGids as number[])] : [];
+  let applied = (['dri', 'nvidia'] as const).find((v) => v === o.livetvGpuApplied) ?? null;
+  if (applied === 'dri' && !gids.length) applied = null;
+  return {
+    livetvGpu: LIVETV_GPU_MODES.find((v) => v === o.livetvGpu) ?? null,
+    livetvGpuApplied: applied,
+    livetvGpuGids: applied === 'dri' ? gids : [],
+    livetvGpuError: LIVETV_GPU_ERRORS.find((v) => v === o.livetvGpuError) ?? null,
   };
 }
 
