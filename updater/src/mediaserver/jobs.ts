@@ -46,6 +46,10 @@ const UPSTREAM_RE = /^[A-Za-z0-9._+-]{1,64}$/;
 /** the upstream of a data volume nothing recorded (a backup of it is named so; never "older" than anything) */
 const UNKNOWN_UPSTREAM = 'unknown';
 const RENDER_NODE_RE = /^renderD[0-9]{1,4}$/;
+/** a Docker container name (Docker's own characters) */
+const CONTAINER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+/** how many tampered lines (container and settings) are remembered as logged */
+const TAMPERED_SEEN_MAX = 16;
 const JELLYFIN_REPO_RE = /^(docker\.io\/)?jellyfin\/jellyfin$/;
 const FOLDER_CODES: readonly MediaError[] = ['folder_missing', 'folder_symlink', 'folder_unreadable'];
 /** the container user before the admin chose one */
@@ -118,6 +122,11 @@ export class MediaJobs {
   private abortAsked = false;
   private readonly intervalMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
+  /**
+   * container id and differing settings of the tampered lines logged so far (status and the supervisor inspect often, a leftover
+   * `-old` next to the real one too: each logged once); a handful, forgotten all at once when full
+   */
+  private readonly tamperedSeen = new Set<string>();
 
   constructor(private readonly d: JobDeps) {
     this.healthMs = d.healthTimeoutMs ?? HEALTH_MS;
@@ -551,9 +560,12 @@ export class MediaJobs {
    * recorded spec brings its recorded targets (the container under the real name was built from the recorded spec).
    */
   async guardInspect(i: Obj, project: string, gpu: Gpu | undefined): Promise<void> {
-    const user = /^([0-9]{1,5}):([0-9]{1,5})$/.exec(isObj(i.Config) && typeof i.Config.User === 'string' ? i.Config.User : '') ?? fail('managed_tampered');
+    const user = /^([0-9]{1,5}):([0-9]{1,5})$/.exec(isObj(i.Config) && typeof i.Config.User === 'string' ? i.Config.User : '');
+    if (!user) return this.tampered(i, ['User']);
     const img = typeof i.Image === 'string' ? await this.engine.inspectImage(i.Image).catch(() => null) : null;
-    const kind = KINDS.find((k) => k === labelsOf(i)['friendflix.kind']) ?? fail('managed_tampered');
+    const kind = KINDS.find((k) => k === labelsOf(i)['friendflix.kind']);
+    if (!kind) return this.tampered(i, ['Labels.friendflix.kind']);
+    const fields: string[] = [];
     // the recorded spec built the container under the real name, a running move's folders the one its deploy creates: either passes
     const m = this.u.mediaState();
     const expects: Array<Pick<ManagedExpect, 'migrated'>> = [migratedOf(m.desired)];
@@ -567,9 +579,29 @@ export class MediaJobs {
         return;
       } catch (e) {
         if (!(e instanceof TemplateViolation)) throw e;
+        if (!fields.includes(e.field)) fields.push(e.field);
       }
     }
-    fail('managed_tampered');
+    return this.tampered(i, fields);
+  }
+
+  /**
+   * `managed_tampered`, naming the setting that differs (the guard's field: a key path, never its value) in the job log and on the
+   * updater's stdout, so the admin can undo it; once per container and settings, as status and the supervisor inspect often
+   */
+  private tampered(i: Obj, fields: string[]): never {
+    const what = fields.map((f) => f.replace(/[^\x21-\x7e]/g, '?').slice(0, 80)).slice(0, 3).join(', ');
+    // the container's name as Docker reports it ('/<name>'), for `docker update`; only in Docker's own name characters
+    const name = typeof i.Name === 'string' ? i.Name.replace(/^\//, '') : '';
+    const seen = `${typeof i.Id === 'string' ? i.Id : ''}\n${what}`;
+    if (!this.tamperedSeen.has(seen)) {
+      if (this.tamperedSeen.size >= TAMPERED_SEEN_MAX) this.tamperedSeen.clear();
+      this.tamperedSeen.add(seen);
+      const line = `media managed_tampered: ${what} was changed outside FriendFlix${CONTAINER_NAME_RE.test(name) ? ` (container ${name})` : ''}`;
+      this.u.log.add(line);
+      this.d.print(`FriendFlix ${line}`);
+    }
+    return fail('managed_tampered');
   }
 
   /**

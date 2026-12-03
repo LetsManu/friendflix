@@ -319,7 +319,9 @@ describe('every backend code has a text', () => {
 describe('media.managed (the managed media server)', () => {
   // backend/src/syscheck/checks/media.ts managedLine: every cause it can send
   const src = readFileSync(new URL('../../../../backend/src/syscheck/checks/media.ts', import.meta.url), 'utf8');
-  const managed = [...new Set([...src.matchAll(/'(managed_[a-z_]+)'/g)].map((m) => m[1]!))];
+  // a fix of its own (`fix: 'managed_…'`) needs only a fix text
+  const fixOnly = new Set([...src.matchAll(/\bfix: '(managed_[a-z_]+)'/g)].map((m) => m[1]!));
+  const managed = [...new Set([...src.matchAll(/'(managed_[a-z_]+)'/g)].map((m) => m[1]!))].filter((c) => !fixOnly.has(c));
 
   it('comes right after media.server', () => {
     expect(CHECK_IDS.indexOf('media.managed')).toBe(CHECK_IDS.indexOf('media.server') + 1);
@@ -336,7 +338,32 @@ describe('media.managed (the managed media server)', () => {
         expect(t.fix, `${l} ${c}`).not.toBe('');
         expect(`${t.cause} ${t.fix}`, `${l} ${c}`).not.toMatch(/\{\w+\}|\.\.\./);
       }
+      for (const f of fixOnly) {
+        const fix = lineText(ln({ id: 'media.managed', status: 'problem', cause: 'managed_tampered', fix: f })).fix;
+        expect(fix, `${l} ${f}`).not.toBe('');
+        expect(fix, `${l} ${f}`).not.toMatch(/\{\w+\}|\.\.\./);
+      }
     }
+  });
+
+  it('tampered: the setting is in the updater log, undo it; "Neu anlegen" only as a last resort and never after a move', async () => {
+    expect([...fixOnly]).toEqual(['managed_tampered_moved']);
+    const fix = (f: string) => lineText(ln({ id: 'media.managed', status: 'problem', cause: 'managed_tampered', fix: f })).fix;
+    for (const l of ['de', 'en', 'es', 'fr', 'it', 'pl', 'tr'] as const) {
+      await setLocale(l);
+      const recreate = trDynamic('mediaserver.status.recreate');
+      expect(recreate, l).not.toBe('');
+      for (const f of ['managed_tampered', 'managed_tampered_moved']) {
+        expect(fix(f), `${l} ${f}`).toContain('docker update --restart unless-stopped');
+        expect(fix(f), `${l} ${f}`).toContain('docker logs');
+        expect(fix(f), `${l} ${f}`).toContain('Admin → ');
+      }
+      // the button removes the server's data: named only for a server that was not moved (after a move it would drop the adopted data)
+      expect(fix('managed_tampered'), l).toContain(recreate);
+      expect(fix('managed_tampered_moved'), l).not.toContain(recreate);
+    }
+    await setLocale('de');
+    expect(fix('managed_tampered')).toContain('„Neu anlegen“ – das löscht die Daten des Servers');
   });
 
   it('after a move: the old container by its name (a name that is no container name reads as Jellyfin)', async () => {

@@ -63,7 +63,9 @@ export async function managedLine(env: CheckEnv, view: MediaView | null, updater
   if (s.reason === 'no_logs') return bad(id, 'warning', 'managed_proxy_outdated', { ...o, docs: 'mediaserver.md#update-the-compose-files' });
   // any other reason the updater cannot run the media server (no project, no media network, its engine unreachable): like no updater
   if (!s.available) return managedKind ? bad(id, 'warning', 'managed_no_updater', o) : bad(id, 'not_set_up', 'managed_off', o);
-  if (c?.tampered) return bad(id, 'problem', 'managed_tampered', o);
+  // a setting changed outside FriendFlix (the updater's log names it): undo it; after a move never "Neu anlegen", which would remove
+  // the data adopted from the old Jellyfin (and is not offered on a moved server)
+  if (c?.tampered) return bad(id, 'problem', 'managed_tampered', { ...o, ...(view.managed.migratedFrom ? { fix: 'managed_tampered_moved' } : {}) });
   if (s.desired?.run && c?.state !== 'running') return bad(id, 'problem', 'managed_down', o);
   if (c?.health === 'unhealthy') return bad(id, 'problem', 'managed_unhealthy', o);
   if (s.error === 'base_missing') return bad(id, 'problem', 'managed_base_missing', o);
