@@ -62,6 +62,23 @@ export function gpuVars(mode: 'off' | 'dri', gid?: number): EnvChange {
   return { [GPU_DEVICE_VAR]: GPU_DEVICE, [RENDER_GID_VAR]: gid !== undefined && !BASE_GIDS.includes(gid) ? String(gid) : null };
 }
 
+/**
+ * A graphics unit set by hand in the stack env: LIVETV_GPU_DEVICE with a value other than the switch's own (empty counts as unset, as
+ * compose's `:-` reads it). The switch never overwrites it (gpu_manual).
+ */
+export function gpuHandSet(env: readonly unknown[]): boolean {
+  return env.some((e) => {
+    const { name, value } = (e && typeof e === 'object' ? e : {}) as { name?: unknown; value?: unknown };
+    return name === GPU_DEVICE_VAR && typeof value === 'string' && value !== '' && value !== GPU_DEVICE;
+  });
+}
+
+/**
+ * Whether a compose file has compose.prod.yaml's GPU lines on livetv (`${LIVETV_GPU_DEVICE:-…}`): a stack from Portainer's web editor
+ * (or a copy of the file from before them) without them would redeploy unchanged (gpu_compose_lines)
+ */
+export const hasGpuLines = (compose: string): boolean => /\$\{LIVETV_GPU_DEVICE[:}]/.test(compose);
+
 /** the `NAME=value` lines of the variables a choice sets (to add by hand in Portainer); off sets none */
 export const gpuLines = (vars: EnvChange): string[] => Object.entries(vars).flatMap(([k, v]) => (typeof v === 'string' ? [`${k}=${v}`] : []));
 
@@ -71,16 +88,16 @@ export interface PortainerGpu { mode: LivetvGpuMode; chosen: boolean; applied: '
 /**
  * The card's view in a Portainer stack. `vars`: the two variables read from the stack env (API mode; null = Portainer gave no stack;
  * undefined = webhook mode, nothing to read). The choice: dri when LIVETV_GPU_DEVICE is /dev/dri:/dev/dri, any other value of it is a
- * hand edit (manual dri, the switch read-only), unset is off; chosen = one of the two names is set. `sys`: livetv's own report
- * (null = not installed / no answer): a render node there = applied dri; the NVIDIA devices = an NVIDIA hand edit (manual nvidia: the
- * switch never sets NVIDIA in a Portainer stack). Never a value, a gid or a path.
+ * hand edit (manual dri, the switch read-only), unset or empty (compose's `:-`) is off; chosen = one of the two names is not empty.
+ * `sys`: livetv's own report (null = not installed / no answer): a render node there = applied dri; the NVIDIA devices = an NVIDIA
+ * hand edit (manual nvidia: the switch never sets NVIDIA in a Portainer stack). Never a value, a gid or a path.
  */
 export function portainerGpu(vars: Readonly<Record<string, string>> | null | undefined, sys: { gpu: { devices: readonly string[]; nvidia: boolean } } | null): PortainerGpu {
   const got = sys?.gpu.devices.length ? 'dri' : null;
-  const dev = vars?.[GPU_DEVICE_VAR];
+  const dev = vars?.[GPU_DEVICE_VAR] || undefined;
   const manual = dev !== undefined && dev !== GPU_DEVICE ? 'dri' : sys?.gpu.nvidia ? 'nvidia' : null;
   const applied = manual ? null : got;
   if (vars === undefined) return { mode: got ? 'dri' : 'off', chosen: false, applied, manual, error: null };
   if (vars === null) return { mode: got ? 'dri' : 'off', chosen: false, applied, manual, error: 'portainer' };
-  return { mode: dev !== undefined ? 'dri' : 'off', chosen: GPU_VARS.some((n) => Object.hasOwn(vars, n)), applied, manual, error: null };
+  return { mode: dev !== undefined ? 'dri' : 'off', chosen: GPU_VARS.some((n) => !!vars[n]), applied, manual, error: null };
 }

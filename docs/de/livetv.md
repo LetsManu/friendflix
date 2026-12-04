@@ -63,9 +63,9 @@ war verändert.
 
 - **Portainer-API** (`PORTAINER_URL`, `PORTAINER_API_KEY`, `PORTAINER_STACK_ID`): *Übernehmen* setzt die beiden Variablen
   (*Intel · AMD*, Render-Gruppe automatisch gefunden) oder entfernt sie (*Aus*) und lässt Portainer den Stack neu deployen, alle
-  anderen Variablen, auch `FF_TAG`, unverändert. Images werden nicht geladen, also wird nur `livetv` neu erstellt und FriendFlix
-  nicht aktualisiert; ein Stack aus Git holt dabei seine Compose-Datei an seiner Referenz neu. Die Karte zeigt *Portainer setzt
-  Live-TV neu auf …*, bis livetv die Grafikeinheit meldet.
+  anderen Variablen, auch `FF_TAG`, unverändert. Images werden nicht geladen, und neu erstellt wird nur `livetv`, außer die
+  Compose-Datei an der Git-Referenz des Stacks hat sich seit dem letzten Deploy geändert (ein Stack aus Git holt sie dabei neu).
+  Die Karte zeigt *Portainer setzt Live-TV neu auf …*, bis livetv die Grafikeinheit meldet.
 - **Nur Webhook:** FriendFlix kann die Variablen des Stacks nicht ändern, deshalb zeigt *Übernehmen* einmalig die Zeilen zum
   Hinzufügen, mit Kopier-Knopf, zum Beispiel:
 
@@ -78,7 +78,11 @@ war verändert.
   löschst du dort beide Variablen und aktualisierst den Stack noch einmal.
 - **NVIDIA** setzt der Schalter in einem Portainer-Stack nicht: Installiere das NVIDIA Container Toolkit auf dem Host und füge den
   Block `deploy:` aus `compose.livetv-nvidia.yaml` von Hand beim Dienst `livetv` in die Compose-Datei des Stacks ein (bei einem
-  Stack aus Git in die Compose-Datei an seiner Referenz).
+  Stack aus Git in die Compose-Datei an seiner Referenz in deinem eigenen Fork oder deiner Kopie des Repositorys).
+
+Ein Stack aus dem Web-Editor von Portainer, oder einer aus Git mit deiner eigenen Kopie des Repositorys, braucht die beiden Zeilen
+einmal von Hand: Kopiere die Zeilen `devices` und `group_add` von `livetv` aus dem aktuellen `compose.prod.yaml` in seinen Dienst
+`livetv` (ein Web-Editor-Stack ohne sie lehnt *Übernehmen* mit diesem Hinweis ab).
 
 Ein Wert, den du für `LIVETV_GPU_DEVICE` von Hand setzt (alles außer `/dev/dri:/dev/dri`), hat Vorrang: Der Schalter wird dann nur
 angezeigt.

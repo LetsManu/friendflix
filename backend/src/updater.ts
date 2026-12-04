@@ -383,8 +383,9 @@ export async function setLivetvGpu(ctx: Ctx, mode: LivetvGpuMode, actor: string,
  * updater cannot set (it never recreates a Portainer stack). NVIDIA stays a hand edit in Portainer (gpu_manual_portainer). dri needs a
  * render node the updater's `gpu` helper finds (gpu_missing / gpu_group before anything is sent). With the API the stack env goes back
  * with exactly those two names changed and Portainer redeploys it (the single redeploy slot: busy; FF_TAG and every other variable as
- * they are, no image pulled); a webhook cannot set variables, so the answer is the lines to add by hand (gpu_env_needed; nothing sent,
- * no slot taken). Neither set up: foreign_stack as before.
+ * they are, no image pulled; a hand-set LIVETV_GPU_DEVICE answers gpu_manual and a web-editor stack without the two GPU lines
+ * gpu_compose_lines, both before the redeploy); a webhook cannot set variables, so the answer is the lines to add by hand
+ * (gpu_env_needed; nothing sent, no slot taken). Neither set up: foreign_stack as before.
  */
 async function livetvGpuPortainer(ctx: Ctx, mode: LivetvGpuMode, actor: string, s: UpdaterStatus): Promise<GpuSwitchResult> {
   const via = portainerMode(ctx);
@@ -405,6 +406,8 @@ async function livetvGpuPortainer(ctx: Ctx, mode: LivetvGpuMode, actor: string, 
   if (!r.ok && r.error === 'busy') return { ok: false, status: 409, error: 'busy' };
   // the redeploy could not be recorded (store busy or down): nothing was sent, try again in a moment
   if (!r.ok && r.error === 'unavailable') return { ok: false, status: 503, error: 'busy' };
+  // a hand-set LIVETV_GPU_DEVICE in the stack env, or a web-editor compose file without the two GPU lines: nothing was sent
+  if (!r.ok && (r.error === 'gpu_manual' || r.error === 'gpu_compose_lines')) return { ok: false, status: 409, error: r.error };
   if (!r.ok) return { ok: false, status: 502, error: r.error, portainer: { status: r.status, step: r.step, ...(r.code ? { code: r.code } : {}) } };
   // as the card reads it back from the stack env (livetv/gpu.ts portainerGpu): chosen = a variable is set; applied once livetv reports it
   return { ok: true, redeploy: true, gpu: { mode, chosen: mode !== 'off', applied: null, manual: null, error: null } };

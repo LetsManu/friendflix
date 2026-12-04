@@ -61,7 +61,8 @@
     if (jobError) return { tone: 'warn', text: tr(`adminLive.err.${errorKey(jobError)}` as 'adminLive.err.generic') };
     if (v.error) return { tone: 'warn', text: tr(`adminLive.gpuSwitch.err.${v.error}` as 'adminLive.gpuSwitch.err.gpu_missing') };
     if (v.applied) return { tone: 'ok', text: tr(`adminLive.gpuSwitch.applied.${v.applied}` as 'adminLive.gpuSwitch.applied.dri') };
-    // a Portainer stack has the variables but livetv does not report the unit (Portainer did not recreate it, or the unit is unusable)
+    // a Portainer stack has the variables but livetv does not report the unit (Portainer did not recreate it, the stack's compose file
+    // lacks the two GPU lines, or the unit is unusable)
     if (way && v.chosen && v.mode !== 'off') return { tone: 'warn', text: tr('adminLive.gpuSwitch.portainer.notApplied') };
     if (v.chosen && v.mode !== 'off' && s.updater.livetv?.state !== 'enabled') return { tone: 'info', text: tr('adminLive.gpuSwitch.nextStart') };
     return null;

@@ -4,6 +4,7 @@ import { audit } from './audit.js';
 import { buildInfo, channelTag, channelUpdate, envLine, hookWithTag, withEnv, withTag, type BuildKind, type Channel, type EnvChange, type RunningChannel } from './channel.js';
 import type { Ctx } from './ctx.js';
 import { installedBuild } from './installed.js';
+import { GPU_DEVICE_VAR, gpuHandSet, hasGpuLines } from './livetv/gpu.js';
 import { abandonRedeploy, beginRedeploy, claimRedeploy, settleRedeploy } from './redeploy.js';
 import { REPORT_SERVICES, updaterView } from './updater.js';
 import { appVersion, codenameFor, compareSemver, parseSemver } from './version.js';
@@ -210,7 +211,8 @@ async function answerOf(r: Response, mode: 'webhook' | 'api'): Promise<'done' | 
  * The environment is the stack's own (its EndpointId): Portainer moves a stack to whatever endpointId the redeploy names, so
  * PORTAINER_ENDPOINT_ID (default 1) is only used when Portainer does not say.
  * `vars` (API only): a redeploy that changes just these stack variables (EnvRedeploy): the stack's own FF_TAG stays as it is (none
- * is added) and no image is pulled.
+ * is added) and no image is pulled. Changing LIVETV_GPU_DEVICE it refuses before the redeploy a stack env that sets it by hand
+ * (gpu_manual) and a web-editor stack whose compose file lacks the GPU lines (gpu_compose_lines).
  */
 export async function triggerUpdate(ctx: Ctx, mode: 'webhook' | 'api', onLate?: (a: LateAnswer) => void, vars?: EnvChange): Promise<TriggerResult> {
   // a webhook cannot set variables (Portainer ignores its query parameters for that): nothing is sent
@@ -258,6 +260,9 @@ export async function triggerUpdate(ctx: Ctx, mode: 'webhook' | 'api', onLate?: 
     if (typeof stack === 'number') return fail(stack, 'portainer', step);
     // an env that is not a list cannot be sent back whole: sending only the changed variables would wipe the rest
     if (vars && stack.Env != null && !Array.isArray(stack.Env)) return fail(null, 'portainer', step);
+    // the livetv graphics unit set by hand in the stack env wins over the switch: never overwritten, nothing is sent
+    const gpu = !!vars && Object.hasOwn(vars, GPU_DEVICE_VAR);
+    if (gpu && Array.isArray(stack.Env) && gpuHandSet(stack.Env)) return fail(null, 'gpu_manual', step);
     const endpoint = Number.isInteger(stack.EndpointId) && (stack.EndpointId as number) > 0 ? stack.EndpointId as number : ctx.cfg.PORTAINER_ENDPOINT_ID;
     const eid = `endpointId=${endpoint}`;
     // Portainer replaces the stack env with what we send: all of it back, FF_TAG set (or, changing only `vars`, left as it is)
@@ -282,6 +287,9 @@ export async function triggerUpdate(ctx: Ctx, mode: 'webhook' | 'api', onLate?: 
       step = 'stack_file';
       const file = await getJson<{ StackFileContent?: string }>(`/api/stacks/${id}/file`);
       if (typeof file === 'number') return fail(file, 'portainer', step);
+      // a web-editor stack sends its own file back: without compose.prod.yaml's two GPU lines on livetv the redeploy would change
+      // nothing, so it is refused before the PUT (the admin pastes the lines once)
+      if (gpu && !hasGpuLines(file.StackFileContent ?? '')) return fail(null, 'gpu_compose_lines', step);
       step = 'redeploy';
       r = await send(`${base}/api/stacks/${id}?${eid}`, {
         method: 'PUT', headers: { ...headers, 'content-type': 'application/json' },
@@ -306,7 +314,7 @@ export async function portainerStackVars(ctx: Ctx, names: readonly string[]): Pr
   if (portainerMode(ctx) !== 'api') return null;
   try {
     const r = await ctx.fetchImpl(`${ctx.cfg.PORTAINER_URL!.replace(/\/+$/, '')}/api/stacks/${encodeURIComponent(ctx.cfg.PORTAINER_STACK_ID!)}`, {
-      headers: { 'x-api-key': ctx.cfg.PORTAINER_API_KEY! }, redirect: 'manual', signal: AbortSignal.timeout(10_000),
+      headers: { 'x-api-key': ctx.cfg.PORTAINER_API_KEY! }, redirect: 'manual', signal: AbortSignal.timeout(4_000),
     });
     if (!r.ok) { void r.body?.cancel().catch(() => undefined); return null; }
     const env = ((await r.json()) as { Env?: unknown } | null)?.Env ?? [];

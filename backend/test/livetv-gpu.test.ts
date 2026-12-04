@@ -30,12 +30,15 @@ const P_SECRET = testCfg.INTERNAL_SECRET; // a stack variable that must go back 
 const HOOK = `https://portainer.example.com/api/stacks/webhooks/${testCfg.APP_ENC_KEY.slice(0, 12)}`;
 const API = { PORTAINER_URL: 'https://portainer.example.com/', PORTAINER_API_KEY: P_KEY, PORTAINER_STACK_ID: '7', PORTAINER_WEBHOOK_URL: undefined };
 const ENV0 = [{ name: 'BIND_ADDR', value: '192.0.2.10' }, { name: 'FF_TAG', value: '4.0.0' }, { name: 'LIVETV_RENDER_GID', value: '44' }, { name: 'DB_PASSWORD', value: P_SECRET }];
+const GPU_FILE = 'services:\n  livetv:\n    devices: ["${LIVETV_GPU_DEVICE:-/dev/null:/dev/ff-no-gpu}"]\n    group_add: ["10001", "${LIVETV_RENDER_GID:-65534}"]\n';
 const portainer = {
   stack: { Id: 7, EndpointId: 2, Env: ENV0, GitConfig: { ReferenceName: 'refs/heads/main' } } as Record<string, unknown>,
   /** putStack: the stack status the redeploy answers with (1 active, 3 deploying as Portainer 2.36+ answers, 4 error) */
   readStatus: 200, putStatus: 200, putStack: 1,
+  /** a web-editor stack's compose file (GET /api/stacks/{id}/file): compose.prod.yaml's two GPU lines on livetv by default */
+  file: GPU_FILE,
   calls: [] as Array<{ method: string; url: string; key: string | undefined; redirect: RequestRedirect | undefined; body: any }>,
-  reset() { Object.assign(this, { stack: { Id: 7, EndpointId: 2, Env: ENV0, GitConfig: { ReferenceName: 'refs/heads/main' } }, readStatus: 200, putStatus: 200, putStack: 1, calls: [] }); },
+  reset() { Object.assign(this, { stack: { Id: 7, EndpointId: 2, Env: ENV0, GitConfig: { ReferenceName: 'refs/heads/main' } }, readStatus: 200, putStatus: 200, putStack: 1, file: GPU_FILE, calls: [] }); },
 };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
 const job = { id: JOB_ID, action: 'livetv-gpu', state: 'running', step: 'pull', from: null, to: 'latest', steps: { pull: 'running', verify: 'pending', restart: 'pending', health: 'pending', rollback: 'skipped' },
@@ -45,7 +48,7 @@ const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<
   if (u.host === 'portainer.example.com') {
     const method = init?.method ?? 'GET';
     portainer.calls.push({ method, url: String(input), key: ((init?.headers ?? {}) as Record<string, string>)['x-api-key'], redirect: init?.redirect, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined });
-    if (method === 'GET' && u.pathname === '/api/stacks/7/file') return json({ StackFileContent: 'services: {}' });
+    if (method === 'GET' && u.pathname === '/api/stacks/7/file') return json({ StackFileContent: portainer.file });
     if (method === 'GET' && u.pathname === '/api/stacks/7') return portainer.readStatus === 200 ? json(portainer.stack) : json({ message: 'Unauthorized' }, portainer.readStatus);
     if (method === 'PUT') return portainer.putStatus === 200 ? json({ ...portainer.stack, Status: portainer.putStack }) : json({ message: 'boom' }, portainer.putStatus);
     return json({}, 404);
@@ -291,8 +294,55 @@ describe('the switch in a Portainer stack (two stack variables instead of the up
     expect(portainer.calls.map((c) => [c.method, c.url])).toEqual([
       ['GET', 'https://portainer.example.com/api/stacks/7'], ['GET', 'https://portainer.example.com/api/stacks/7/file'], ['PUT', 'https://portainer.example.com/api/stacks/7?endpointId=2'],
     ]);
-    expect(puts()[0]!.body).toEqual({ stackFileContent: 'services: {}', env: [{ name: 'BIND_ADDR', value: '192.0.2.10' }], prune: false, pullImage: false, repullImageAndRedeploy: false });
+    expect(puts()[0]!.body).toEqual({ stackFileContent: GPU_FILE, env: [{ name: 'BIND_ADDR', value: '192.0.2.10' }], prune: false, pullImage: false, repullImageAndRedeploy: false });
     expect(await audits('livetv.gpu')).toEqual([{ mode: 'off', outcome: 'started' }]);
+  });
+
+  it('a web-editor stack whose compose file lacks the two GPU lines: 409 gpu_compose_lines, no PUT (it would change nothing), the slot free', async () => {
+    portainerStack(API);
+    portainer.stack = { Id: 7, EndpointId: 2, Env: [{ name: 'BIND_ADDR', value: '192.0.2.10' }], GitConfig: null };
+    portainer.file = 'services:\n  livetv:\n    image: ghcr.io/example/livetv\n';
+    await withApp(async (call) => {
+      for (const mode of ['dri', 'off']) {
+        const r = await call('POST', '/api/admin/livetv/gpu', { mode });
+        expect([r.statusCode, r.json()], mode).toEqual([409, { error: 'gpu_compose_lines' }]);
+        expect(r.body).not.toContain('livetv:');
+      }
+    });
+    expect(portainer.calls.map((c) => [c.method, c.url])).toEqual([
+      ['GET', 'https://portainer.example.com/api/stacks/7'], ['GET', 'https://portainer.example.com/api/stacks/7/file'],
+      ['GET', 'https://portainer.example.com/api/stacks/7'], ['GET', 'https://portainer.example.com/api/stacks/7/file'],
+    ]);
+    expect([await env.kv.get(REDEPLOY_KEY), await env.kv.get(REDEPLOY_LOCK)]).toEqual([null, null]);
+    expect(await audits('livetv.gpu')).toEqual([{ mode: 'dri', outcome: 'gpu_compose_lines' }, { mode: 'off', outcome: 'gpu_compose_lines' }]);
+    // the plain `${LIVETV_GPU_DEVICE}` form counts as the lines too
+    portainer.calls = [];
+    portainer.file = 'services:\n  livetv:\n    devices: ["${LIVETV_GPU_DEVICE}"]\n';
+    await withApp(async (call) => expect((await call('POST', '/api/admin/livetv/gpu', { mode: 'dri' })).statusCode).toBe(202));
+    expect(puts().length).toBe(1);
+  });
+
+  it('a LIVETV_GPU_DEVICE set by hand in the stack env is never overwritten: 409 gpu_manual before the PUT; empty counts as unset', async () => {
+    portainerStack(API);
+    for (const mode of ['dri', 'off']) {
+      portainer.reset();
+      portainer.stack = { ...portainer.stack, Env: [...ENV0, { name: 'LIVETV_GPU_DEVICE', value: '/dev/dri/renderD129:/dev/dri/renderD129' }] };
+      await withApp(async (call) => {
+        const r = await call('POST', '/api/admin/livetv/gpu', { mode });
+        expect([r.statusCode, r.json()], mode).toEqual([409, { error: 'gpu_manual' }]);
+        expect(r.body).not.toContain('renderD129');
+      });
+      expect(portainer.calls.map((c) => c.method), mode).toEqual(['GET']);
+      expect([await env.kv.get(REDEPLOY_KEY), await env.kv.get(REDEPLOY_LOCK)], mode).toEqual([null, null]);
+    }
+    expect(await audits('livetv.gpu')).toEqual([{ mode: 'dri', outcome: 'gpu_manual' }, { mode: 'off', outcome: 'gpu_manual' }]);
+    // the switch's own value and an empty one (compose's `:-` reads it as unset) are the switch's to change
+    for (const value of ['/dev/dri:/dev/dri', '']) {
+      portainer.reset();
+      portainer.stack = { ...portainer.stack, Env: [{ name: 'LIVETV_GPU_DEVICE', value }, { name: 'FF_TAG', value: '4.0.0' }] };
+      await withApp(async (call) => expect((await call('POST', '/api/admin/livetv/gpu', { mode: 'dri' })).statusCode, value).toBe(202));
+      expect(puts()[0]!.body.env, value).toEqual([{ name: 'LIVETV_GPU_DEVICE', value: '/dev/dri:/dev/dri' }, { name: 'FF_TAG', value: '4.0.0' }, { name: 'LIVETV_RENDER_GID', value: '993' }]);
+    }
   });
 
   it('a render group compose.prod.yaml already gives livetv (10001, 65534) is never written: LIVETV_RENDER_GID left unset', async () => {
@@ -406,6 +456,9 @@ describe('the switch in a Portainer stack (two stack variables instead of the up
     expect(portainerGpu({ LIVETV_GPU_DEVICE: '/dev/dri:/dev/dri', LIVETV_RENDER_GID: '44' }, sys(['/dev/dri/renderD128']))).toEqual({ mode: 'dri', chosen: true, applied: 'dri', manual: null, error: null });
     expect(portainerGpu({ LIVETV_GPU_DEVICE: '/dev/dri/renderD129:/dev/dri/renderD129' }, sys(['/dev/dri/renderD129']))).toEqual({ mode: 'dri', chosen: true, applied: null, manual: 'dri', error: null });
     expect(portainerGpu({}, sys([]))).toEqual({ mode: 'off', chosen: false, applied: null, manual: null, error: null });
+    // an empty value is unset (compose's `:-`): off, not a hand edit
+    expect(portainerGpu({ LIVETV_GPU_DEVICE: '', LIVETV_RENDER_GID: '' }, sys([]))).toEqual({ mode: 'off', chosen: false, applied: null, manual: null, error: null });
+    expect(portainerGpu({ LIVETV_GPU_DEVICE: '' }, sys(['/dev/dri/renderD128']))).toEqual({ mode: 'off', chosen: false, applied: 'dri', manual: null, error: null });
     expect(portainerGpu({ LIVETV_RENDER_GID: '44' }, null)).toEqual({ mode: 'off', chosen: true, applied: null, manual: null, error: null });
     expect(portainerGpu({}, sys([], true))).toEqual({ mode: 'off', chosen: false, applied: null, manual: 'nvidia', error: null });
     expect(portainerGpu(undefined, sys(['/dev/dri/renderD128']))).toEqual({ mode: 'dri', chosen: false, applied: 'dri', manual: null, error: null });

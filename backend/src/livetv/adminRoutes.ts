@@ -231,8 +231,8 @@ export function livetvAdminRoutes(app: FastifyInstance, ctx: Ctx) {
    * `POST /api/admin/livetv/gpu { mode: off | dri | nvidia }`: stored by the updater; while livetv runs it is recreated with the choice
    * (202 with the job), else 200 with the stored choice. A Portainer stack (updater.ts livetvGpuPortainer): 202 `{ gpu, redeploy: true }`
    * once Portainer has the redeploy (API), 409 `{ error: 'gpu_env_needed', lines }` with a webhook only. Refusals are fixed codes
-   * (no_updater, foreign_stack, updater_outdated, gpu_manual: a compose file sets it, gpu_manual_portainer: NVIDIA by hand in Portainer,
-   * gpu_missing, gpu_group, busy; 502 portainer / portainer_unreachable with status, step, code as Admin -> Update). Audited
+   * (no_updater, foreign_stack, updater_outdated, gpu_manual: a compose file or the stack env sets it, gpu_manual_portainer: NVIDIA by
+   * hand in Portainer, gpu_compose_lines: a web-editor stack without the two GPU lines, gpu_missing, gpu_group, busy; 502 portainer / portainer_unreachable with status, step, code as Admin -> Update). Audited
    * `livetv.gpu` with the mode and the outcome.
    */
   const gpuLimited = { ...admin, config: { rateLimit: { max: 5, timeWindow: '2 minutes', keyGenerator: () => 'livetv-gpu', hook: 'preHandler' as const } } };

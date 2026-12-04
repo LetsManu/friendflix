@@ -61,9 +61,9 @@ group `root`, Docker without the NVIDIA runtime, livetv that did not start with 
 
 - **Portainer API** (`PORTAINER_URL`, `PORTAINER_API_KEY`, `PORTAINER_STACK_ID`): *Übernehmen* sets the two variables (*Intel ·
   AMD*, render group found automatically) or removes them (*Aus*) and has Portainer redeploy the stack with every other variable,
-  `FF_TAG` included, unchanged. Images are not pulled, so only `livetv` is recreated and FriendFlix is not updated; a stack from Git
-  re-clones its compose file at its reference on this redeploy. The card says *Portainer setzt Live-TV neu auf …* until livetv
-  reports the unit.
+  `FF_TAG` included, unchanged. Images are not pulled, and only `livetv` is recreated unless the compose file at the stack's Git
+  reference changed since the last deploy (a stack from Git re-clones it on this redeploy). The card says *Portainer setzt Live-TV
+  neu auf …* until livetv reports the unit.
 - **Webhook only:** FriendFlix cannot change the stack's variables, so *Übernehmen* shows the lines to add, once, with a copy
   button, for example:
 
@@ -76,7 +76,11 @@ group `root`, Docker without the NVIDIA runtime, livetv that did not start with 
   variables there and update the stack again.
 - **NVIDIA** is not set by the switch in a Portainer stack: install the NVIDIA Container Toolkit on the host and add the `deploy:`
   block of `compose.livetv-nvidia.yaml` to the `livetv` service of the stack's compose file by hand (for a stack from Git, in the
-  compose file at its reference).
+  compose file at its reference in your own fork or copy of the repository).
+
+A stack made in Portainer's web editor, or one from Git out of your own copy of the repository, needs the two lines pasted once:
+copy the `devices` and `group_add` lines of `livetv` from the current `compose.prod.yaml` into its `livetv` service (a web-editor
+stack without them refuses *Übernehmen* with that hint).
 
 A value you set by hand for `LIVETV_GPU_DEVICE` (anything but `/dev/dri:/dev/dri`) wins: the switch then shows read-only.
 

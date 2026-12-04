@@ -154,11 +154,11 @@ describe('errorKey', () => {
 });
 
 describe('error texts', () => {
-  it('registry_failed and tag_failed have their own text in all seven languages', async () => {
+  it('registry_failed, tag_failed and gpu_compose_lines have their own text in all seven languages', async () => {
     const { hasKey, setLocale } = await import('#lib/i18n');
     for (const l of ['de', 'en', 'es', 'fr', 'it', 'pl', 'tr']) {
       await setLocale(l);
-      for (const c of ['registry_failed', 'tag_failed']) expect(hasKey(`adminLive.err.${errorKey(c)}`), `${l} ${c}`).toBe(true);
+      for (const c of ['registry_failed', 'tag_failed', 'gpu_compose_lines']) expect(hasKey(`adminLive.err.${errorKey(c)}`), `${l} ${c}`).toBe(true);
     }
     await setLocale('de');
   });
@@ -290,7 +290,8 @@ describe('the graphics unit switch', () => {
     it('refusals: no usable render node has the card text, Portainer codes their own, the rest generic', () => {
       expect(gpuRefusalKey('gpu_missing')).toBe('adminLive.gpuSwitch.err.gpu_missing');
       expect(gpuRefusalKey('gpu_group')).toBe('adminLive.gpuSwitch.err.gpu_group');
-      for (const c of ['gpu_manual_portainer', 'portainer', 'portainer_unreachable', 'busy', 'foreign_stack']) expect(gpuRefusalKey(c)).toBe(`adminLive.err.${c}`);
+      // gpu_manual: LIVETV_GPU_DEVICE set by hand in the stack env; gpu_compose_lines: a web-editor stack without the two GPU lines
+      for (const c of ['gpu_manual_portainer', 'gpu_manual', 'gpu_compose_lines', 'portainer', 'portainer_unreachable', 'busy', 'foreign_stack']) expect(gpuRefusalKey(c)).toBe(`adminLive.err.${c}`);
       expect(gpuRefusalKey('gpu_env_needed')).toBe('adminLive.err.generic');
       expect(gpuRefusalKey(null)).toBe('adminLive.err.generic');
     });
