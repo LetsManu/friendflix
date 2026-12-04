@@ -174,6 +174,49 @@ export async function libraryItemIds(f: typeof fetch, base: string, key: string,
   return ids;
 }
 
+/**
+ * An item without a stored age rating score (a move's rating repair, mediaserver/ratings.ts): its type, its series (seasons and
+ * episodes), whether it has an official or a custom rating string of its own. Ids as the server answers them (32 hex, lower case).
+ */
+export interface UnscoredItem { id: string; type: 'Movie' | 'Series' | 'Season' | 'Episode'; seriesId: string | null; official: boolean; custom: boolean }
+const UNSCORED_TYPES = ['Movie', 'Series', 'Season', 'Episode'] as const;
+const NIL_ID = '0'.repeat(32);
+const serverId = (v: unknown): string | null => {
+  const id = typeof v === 'string' ? v.toLowerCase().replace(/-/g, '') : '';
+  return ITEM_ID.test(id) && id !== NIL_ID ? id : null;
+};
+const has = (v: unknown): boolean => typeof v === 'string' && v.trim() !== '';
+function unscored(items: unknown): UnscoredItem[] {
+  if (!Array.isArray(items)) throw new MediaSetupError('unexpected');
+  return items.flatMap((x): UnscoredItem[] => {
+    const o = obj(x);
+    const id = serverId(o?.Id);
+    const type = UNSCORED_TYPES.find((t) => t === o?.Type);
+    if (!o || !id || !type) return [];
+    return [{ id, type, seriesId: type === 'Season' || type === 'Episode' ? serverId(o.SeriesId) : null, official: has(o.OfficialRating), custom: has(o.CustomRating) }];
+  });
+}
+/** the item fields the rating repair reads, no images, no user data, no count */
+const UNSCORED_QUERY = { HasParentalRating: 'false', Fields: 'CustomRating', EnableImages: 'false', EnableUserData: 'false', EnableTotalRecordCount: 'false' };
+
+/**
+ * One page of the films, series, seasons and episodes whose stored age rating score is empty (`HasParentalRating=false` with the
+ * admin key: no user, so no limit of a user applies and Ferrofin tests `InheritedParentalRatingValue IS NULL`; translate_query.rs
+ * append_predicates), in the server's order.
+ */
+export async function unscoredPage(f: typeof fetch, base: string, key: string, start: number, limit: number): Promise<UnscoredItem[]> {
+  const query = q({ Recursive: 'true', IncludeItemTypes: UNSCORED_TYPES.join(','), ...UNSCORED_QUERY, StartIndex: String(start), Limit: String(limit) });
+  return unscored(obj(await json(await call(f, base, 'GET', `/Items?${query}`, { key }), 16 * 1024 * 1024))?.Items);
+}
+
+/** of these item ids (at most 100), the ones whose stored age rating score is empty, with their own rating strings */
+export async function unscoredAmong(f: typeof fetch, base: string, key: string, ids: readonly string[]): Promise<UnscoredItem[]> {
+  if (ids.length === 0) return [];
+  if (ids.length > 100) throw new MediaSetupError('unexpected');
+  const query = q({ Ids: ids.join(','), ...UNSCORED_QUERY });
+  return unscored(obj(await json(await call(f, base, 'GET', `/Items?${query}`, { key }), 4 * 1024 * 1024))?.Items);
+}
+
 type Hw = 'qsv' | 'vaapi' | 'nvenc' | 'none';
 const CODECS: Record<'intel' | 'amd' | 'other' | 'nvidia' | 'off', string[]> = {
   intel: ['h264', 'hevc', 'mpeg2video', 'vc1', 'vp8', 'vp9', 'av1'],

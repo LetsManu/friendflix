@@ -47,7 +47,7 @@ export interface MoveView {
    * a done scan
    */
   user: MoveUser | null;
-  state: (Omit<MoveRecord, 'requestsWarning' | 'abortPending' | 'tries' | 'rounds' | 'repeat' | 'relinks' | 'requestsBack' | 'deadLinks'> & { step: MediaStep | null; abort: boolean; deadLinks: number }) | null;
+  state: (Omit<MoveRecord, 'requestsWarning' | 'abortPending' | 'tries' | 'rounds' | 'repeat' | 'relinks' | 'requestsBack' | 'deadLinks' | 'ratings'> & { step: MediaStep | null; abort: boolean; deadLinks: number }) | null;
   migratedFrom: MigratedFrom | null; sourceState: string | null; requestsWarning: boolean;
   /** a request service is set up in FriendFlix (the move points it at the new server; the sheet names it only then) */
   requests: boolean;
