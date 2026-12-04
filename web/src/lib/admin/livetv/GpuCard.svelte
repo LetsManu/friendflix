@@ -8,6 +8,11 @@
    * preselected and marked "Erkannt". A manual overlay in the compose files wins: the switch is read-only ("über die Compose-Datei
    * gesetzt"), as without an own-stack updater (then the guide's manual way). `#setting-LIVETV_GPU` is the Systemcheck's deep-link
    * target. Nothing moves: the three rows, the mark and the status line keep their space; motion is opacity only.
+   *
+   * A Portainer stack (`s.updater.portainer`): with Portainer's API *Übernehmen* has FriendFlix set the stack's two GPU variables and
+   * Portainer recreate livetv (`redeploying`: the page follows it, the status line says so); with only the webhook the answer carries
+   * the lines to add (or none: remove both), shown below the controls with a copy button and where they go. NVIDIA stays a hand edit
+   * there (the note and the guide). The card shows what applies, never a found unit as a suggestion.
    */
   import { createEventDispatcher, onMount } from 'svelte';
   import { api, ApiError } from '#lib/api';
@@ -20,36 +25,45 @@
   import Button from '#lib/ui/Button.svelte';
   import { toast } from '#lib/ui/toast';
   import {
-    GPU_MODES, GPU_SETTING, detectedGpu, errorKey, gpuLock, gpuPreselect, jobRunning, livetvJob, manualFile,
-    type GpuHardware, type GpuMode, type LivetvAdminState, type LivetvGpu, type LivetvJob,
+    GPU_MODES, GPU_SETTING, detectedGpu, errorKey, gpuDirty, gpuEnvLines, gpuLock, gpuNvidiaManual, gpuPreselect, gpuRefusalKey, jobRunning,
+    livetvJob, manualFile, type GpuHardware, type GpuMode, type LivetvAdminState, type LivetvGpu, type LivetvJob,
   } from './state';
 
   export let s: LivetvAdminState;
-  const dispatch = createEventDispatcher<{ saved: { gpu: LivetvGpu; job: LivetvJob | null } }>();
+  /** Portainer is recreating livetv after a switch (API mode; the page follows it until livetv reports the unit) */
+  export let redeploying = false;
+  const dispatch = createEventDispatcher<{ saved: { gpu: LivetvGpu; job: LivetvJob | null; redeploy: boolean } }>();
 
   let hw: GpuHardware | null = null;
   /** what the admin picked; null = not touched (the preselection shows) */
   let picked: GpuMode | null = null;
   let saved = false, savedTimer: ReturnType<typeof setTimeout> | undefined;
+  /** webhook mode: the lines the last *Übernehmen* answered for that mode ([] = remove both variables); null = none */
+  let env: { mode: GpuMode; lines: string[] } | null = null;
 
   $: g = s.updater.gpu;
+  $: way = s.updater.portainer;
   $: lock = gpuLock(s);
   $: detected = detectedGpu(hw);
-  $: choice = picked ?? gpuPreselect(g, hw);
+  $: choice = picked ?? gpuPreselect(g, hw, !!way);
   $: job = livetvJob(s);
-  $: applying = job?.action === 'livetv-gpu' && job.state === 'running';
+  $: applying = redeploying || (job?.action === 'livetv-gpu' && job.state === 'running');
   $: failed = job?.action === 'livetv-gpu' && (job.state === 'failed' || job.state === 'rolled_back') ? job.error : null;
-  $: busy = jobRunning(s) || $busyKeys.has('ltv:gpu');
-  // never saved and a unit found: the preselection is a suggestion to save; otherwise what differs from the stored choice
-  $: dirty = !lock && !!g && (choice !== g.mode || (!g.chosen && choice !== 'off'));
+  $: busy = jobRunning(s) || redeploying || $busyKeys.has('ltv:gpu');
+  $: dirty = gpuDirty(s, choice);
+  $: nvidiaManual = gpuNvidiaManual(s, choice);
+  $: envShown = env && env.mode === choice && !applying ? env : null;
   $: status = statusOf(lock, g, applying, failed, $t);
 
   function statusOf(l: typeof lock, v: LivetvGpu | null, running: boolean, jobError: string | null, _tr: unknown): { tone: 'ok' | 'warn' | 'info'; text: string } | null {
-    if (running) return { tone: 'info', text: tr('adminLive.gpuSwitch.applying') };
+    if (running) return { tone: 'info', text: tr(redeploying ? 'adminLive.gpuSwitch.portainer.redeploying' : 'adminLive.gpuSwitch.applying') };
     if (l || !v) return null;
     if (jobError) return { tone: 'warn', text: tr(`adminLive.err.${errorKey(jobError)}` as 'adminLive.err.generic') };
     if (v.error) return { tone: 'warn', text: tr(`adminLive.gpuSwitch.err.${v.error}` as 'adminLive.gpuSwitch.err.gpu_missing') };
     if (v.applied) return { tone: 'ok', text: tr(`adminLive.gpuSwitch.applied.${v.applied}` as 'adminLive.gpuSwitch.applied.dri') };
+    // a Portainer stack has the variables but livetv does not report the unit (Portainer did not recreate it, the stack's compose file
+    // lacks the two GPU lines, or the unit is unusable)
+    if (way && v.chosen && v.mode !== 'off') return { tone: 'warn', text: tr('adminLive.gpuSwitch.portainer.notApplied') };
     if (v.chosen && v.mode !== 'off' && s.updater.livetv?.state !== 'enabled') return { tone: 'info', text: tr('adminLive.gpuSwitch.nextStart') };
     return null;
   }
@@ -62,20 +76,37 @@
   const refusal = (e: unknown): string => {
     if (e instanceof ApiError && e.status === 429) return tr('adminLive.err.tooSoon');
     const code = e instanceof ApiError ? (e.body as { error?: unknown } | null)?.error : null;
-    return tr(`adminLive.err.${errorKey(typeof code === 'string' ? code : null)}` as 'adminLive.err.generic');
+    return tr(gpuRefusalKey(typeof code === 'string' ? code : null) as 'adminLive.err.generic');
   };
 
   async function save() {
     const mode = choice;
-    const r = await runAction({ key: 'ltv:gpu', run: () => api<{ gpu: LivetvGpu; job: LivetvJob | null }>('/api/admin/livetv/gpu', { method: 'POST', body: { mode } }), error: false });
+    env = null;
+    // own stack: { gpu, job } (job null: stored for the next start); Portainer API: { gpu, redeploy: true }, Portainer recreates livetv
+    const r = await runAction({ key: 'ltv:gpu', run: () => api<{ gpu: LivetvGpu; job?: LivetvJob | null; redeploy?: boolean }>('/api/admin/livetv/gpu', { method: 'POST', body: { mode } }), error: false });
     if (r.ok && r.value) {
       picked = null;
-      dispatch('saved', r.value);
-      if (!r.value.job) {
+      const redeploy = r.value.redeploy === true;
+      dispatch('saved', { gpu: r.value.gpu, job: r.value.job ?? null, redeploy });
+      if (!r.value.job && !redeploy) {
         toast.success(tr('adminLive.gpuSwitch.saved'));
         saved = true; clearTimeout(savedTimer); savedTimer = setTimeout(() => (saved = false), 2200);
       }
-    } else if (!r.skipped) toast.error(refusal(r.error));
+    } else if (!r.skipped) {
+      // webhook only: nothing was changed, the admin adds (or removes) the variables in Portainer
+      const lines = r.error instanceof ApiError ? gpuEnvLines(r.error.body) : null;
+      if (lines) env = { mode, lines };
+      else toast.error(refusal(r.error));
+    }
+  }
+
+  async function copyLines() {
+    try {
+      await navigator.clipboard.writeText((env?.lines ?? []).join('\n'));
+      toast.success(tr('ui.copy.copied'), { key: 'ui-copy' });
+    } catch {
+      toast.error(tr('ui.copy.failed'), { key: 'ui-copy' });
+    }
   }
 
   const docs = docsHref('livetv.md#gpu');
@@ -97,20 +128,40 @@
     </fieldset>
 
     <div class="status" id="ltv-gpu-status" aria-live="polite">
-      {#if lock === 'manual' && g?.manual}
+      {#if lock === 'manual' && g?.manual && way}
+        <p class="note" data-gpu-lock="manual"><Icon name="info" size={18} /><span>{$t('adminLive.gpuSwitch.portainer.manual')}</span></p>
+      {:else if lock === 'manual' && g?.manual}
         <p class="note" data-gpu-lock="manual"><Icon name="info" size={18} /><span><Rich key="adminLive.gpuSwitch.manual" params={{ file: manualFile(g.manual) }} /></span></p>
       {:else if lock}
         <p class="note" data-gpu-lock={lock}><Icon name="info" size={18} /><span>{$t(`adminLive.gpuSwitch.lock.${lock}` as 'adminLive.gpuSwitch.lock.noUpdater')}</span></p>
+      {:else if nvidiaManual}
+        <p class="note" data-gpu-nvidia-manual><Icon name="info" size={18} /><span>{$t('adminLive.gpuSwitch.portainer.nvidia')}</span></p>
       {:else if status}
         <p class="note" data-tone={status.tone}><Icon name={status.tone === 'warn' ? 'alert' : status.tone === 'ok' ? 'check' : 'clock'} size={18} /><span>{status.text}</span></p>
       {/if}
     </div>
 
     <div class="foot">
-      {#if lock}
+      {#if lock || nvidiaManual}
         <Button variant="ghost" icon="info" href={docs} target="_blank" rel="noopener noreferrer">{$t('adminLive.gpuSwitch.docs')}</Button>
       {:else}
         <Button type="submit" icon="check" pending={$busyKeys.has('ltv:gpu') || applying} disabled={busy || (!dirty && !saved)} done={saved && !dirty}>{$t('adminLive.gpuSwitch.save')}</Button>
+      {/if}
+    </div>
+
+    <!-- below the controls (they never move): what to do in Portainer when only its webhook is set up; the empty live region stays -->
+    <div class="envslot" aria-live="polite">
+      {#if envShown}
+        <div class="env" data-gpu-env={envShown.lines.length ? 'add' : 'remove'}>
+          {#if envShown.lines.length}
+            <p class="note"><Icon name="info" size={18} /><span>{$t('adminLive.gpuSwitch.portainer.addLines')}</span></p>
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+            <pre tabindex="0" aria-label={$t('adminLive.gpuSwitch.portainer.linesLabel')}>{envShown.lines.join('\n')}</pre>
+            <div class="copy"><Button variant="secondary" icon="copy" on:click={copyLines}>{$t('ui.copy.copy')}</Button></div>
+          {:else}
+            <p class="note"><Icon name="info" size={18} /><span><Rich key="adminLive.gpuSwitch.portainer.removeLines" /></span></p>
+          {/if}
+        </div>
       {/if}
     </div>
   </form>
@@ -146,4 +197,13 @@
   .note :global(svg) { flex: none; margin-top: .1rem; }
   .note[data-tone='warn'] { color: var(--warn, #f5c451); }
   .foot { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: .6rem; padding-top: .8rem; border-top: 1px solid var(--line); }
+  .note :global(kbd) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85em; }
+  /* the webhook lines grow the card below the controls; they only fade in (opacity) */
+  /* the slot cancels the form's gap while empty, so the card ends at the foot as before */
+  .envslot { margin-top: -.5rem; min-width: 0; }
+  .env { display: grid; gap: .6rem; padding-top: .9rem; min-width: 0; animation: envin .2s ease both; }
+  @keyframes envin { from { opacity: 0; } to { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .env { animation: none; } }
+  pre { margin: 0; padding: .6rem .8rem; border-radius: 8px; background: rgba(255, 255, 255, .07); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .88rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+  .copy { display: flex; justify-content: flex-end; }
 </style>

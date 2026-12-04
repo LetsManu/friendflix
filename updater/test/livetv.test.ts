@@ -1235,10 +1235,13 @@ describe('the livetv graphics unit (Admin → Live-TV → Einstellungen)', () =>
     for (const bad of [{ op: 'gpu' }, { op: 'gpu', mode: 'DRI' }, { op: 'gpu', mode: 'dri', x: 1 }, { op: 'gpu', mode: null }]) expect(parseLivetvBody(bad), JSON.stringify(bad)).toBeNull();
     expect(sanitize({ livetvGpu: 'nvidia', livetvGpuApplied: 'dri', livetvGpuGids: [44, 993], livetvGpuError: 'gpu_unusable' })).toMatchObject({ livetvGpu: 'nvidia', livetvGpuApplied: 'dri', livetvGpuGids: [44, 993], livetvGpuError: 'gpu_unusable' });
     // gid 0, a repeat, too many, a string: no gids, so nothing counts as applied; unknown values fall back
-    for (const gids of [[0], [44, 44], [1, 2, 3, 4, 5], ['44'], [70000]]) {
+    for (const gids of [[0], [44, 44], [1, 2, 3, 4, 5], ['44'], [70000], [10001], [44, 65534], 'x']) {
       expect(sanitize({ livetvGpuApplied: 'dri', livetvGpuGids: gids }), JSON.stringify(gids)).toMatchObject({ livetvGpuApplied: null, livetvGpuGids: [] });
     }
     expect(sanitize({ livetvGpu: 'amd', livetvGpuApplied: 'vaapi', livetvGpuError: 'x' })).toMatchObject({ livetvGpu: null, livetvGpuApplied: null, livetvGpuError: null });
     expect(sanitize({ livetvGpuApplied: 'nvidia', livetvGpuGids: [44] })).toMatchObject({ livetvGpuApplied: 'nvidia', livetvGpuGids: [] });
+    // /dev/dri alone (the render group is one compose.prod.yaml already gives livetv)
+    expect(sanitize({ livetvGpuApplied: 'dri', livetvGpuGids: [] })).toMatchObject({ livetvGpuApplied: 'dri', livetvGpuGids: [] });
+    expect(sanitize({ livetvGpuApplied: 'dri' })).toMatchObject({ livetvGpuApplied: null, livetvGpuGids: [] });
   });
 });

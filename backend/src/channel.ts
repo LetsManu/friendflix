@@ -59,17 +59,33 @@ export const channelTag = (channel: Channel, version?: string | null): string =>
 /** the `.env` line that selects a channel */
 export const envLine = (channel: Channel, version?: string | null): string => `FF_TAG=${channelTag(channel, version)}`;
 
+/** variables a Portainer redeploy changes in the stack env: a value sets the name, null removes it */
+export type EnvChange = Readonly<Record<string, string | null>>;
+
 /**
- * The Portainer stack env with FF_TAG set to `tag` (replaced in place, appended when missing; every other variable unchanged).
- * Portainer replaces the whole stack env with what a redeploy sends, so this is how the selected channel reaches the images.
+ * The Portainer stack env with exactly the names in `change` changed: a value replaces the entry in place (appended at the end, in
+ * the order of `change`, when missing), null removes every entry of that name. Every other entry stays as it is, in its place.
+ * Portainer replaces the whole stack env with what a redeploy sends, so the whole array always goes back.
  */
-export function withTag(env: unknown[], tag: string): unknown[] {
-  let found = false;
-  const out = env.map((e) => {
-    if (e && typeof e === 'object' && (e as { name?: unknown }).name === 'FF_TAG') { found = true; return { ...(e as object), value: tag }; }
-    return e;
+export function withEnv(env: readonly unknown[], change: EnvChange): unknown[] {
+  const nameOf = (e: unknown) => (e && typeof e === 'object' ? (e as { name?: unknown }).name : undefined);
+  const has = (n: unknown): n is string => typeof n === 'string' && Object.hasOwn(change, n);
+  const found = new Set<string>();
+  const out = env.flatMap((e) => {
+    const n = nameOf(e);
+    if (!has(n)) return [e];
+    const v = change[n];
+    if (v === null || v === undefined) return [];
+    found.add(n);
+    return [{ ...(e as object), value: v }];
   });
-  return found ? out : [...out, { name: 'FF_TAG', value: tag }];
+  for (const [n, v] of Object.entries(change)) if (typeof v === 'string' && !found.has(n)) out.push({ name: n, value: v });
+  return out;
+}
+
+/** The Portainer stack env with FF_TAG set to `tag`: how the selected channel reaches the images (withEnv) */
+export function withTag(env: unknown[], tag: string): unknown[] {
+  return withEnv(env, { FF_TAG: tag });
 }
 
 /** the webhook URL with ?FF_TAG=<tag> (Portainer stack webhooks take stack variables as query parameters) */

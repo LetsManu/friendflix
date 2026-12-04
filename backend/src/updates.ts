@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Manuel Weißböck
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { audit } from './audit.js';
-import { buildInfo, channelTag, channelUpdate, envLine, hookWithTag, withTag, type BuildKind, type Channel, type RunningChannel } from './channel.js';
+import { buildInfo, channelTag, channelUpdate, envLine, hookWithTag, withEnv, withTag, type BuildKind, type Channel, type EnvChange, type RunningChannel } from './channel.js';
 import type { Ctx } from './ctx.js';
 import { installedBuild } from './installed.js';
+import { GPU_DEVICE_VAR, gpuHandSet, hasGpuLines } from './livetv/gpu.js';
 import { abandonRedeploy, beginRedeploy, claimRedeploy, settleRedeploy } from './redeploy.js';
 import { REPORT_SERVICES, updaterView } from './updater.js';
 import { appVersion, codenameFor, compareSemver, parseSemver } from './version.js';
@@ -209,10 +210,15 @@ async function answerOf(r: Response, mode: 'webhook' | 'api'): Promise<'done' | 
  * later answer goes to `onLate` (redeploy.ts: a late refusal still ends the redeploy as failed instead of being dropped).
  * The environment is the stack's own (its EndpointId): Portainer moves a stack to whatever endpointId the redeploy names, so
  * PORTAINER_ENDPOINT_ID (default 1) is only used when Portainer does not say.
+ * `vars` (API only): a redeploy that changes just these stack variables (EnvRedeploy): the stack's own FF_TAG stays as it is (none
+ * is added) and no image is pulled. Changing LIVETV_GPU_DEVICE it refuses before the redeploy a stack env that sets it by hand
+ * (gpu_manual) and a web-editor stack whose compose file lacks the GPU lines (gpu_compose_lines).
  */
-export async function triggerUpdate(ctx: Ctx, mode: 'webhook' | 'api', onLate?: (a: LateAnswer) => void): Promise<TriggerResult> {
+export async function triggerUpdate(ctx: Ctx, mode: 'webhook' | 'api', onLate?: (a: LateAnswer) => void, vars?: EnvChange): Promise<TriggerResult> {
+  // a webhook cannot set variables (Portainer ignores its query parameters for that): nothing is sent
+  if (vars && mode !== 'api') return { ok: false, status: null, error: 'webhook_env', step: 'webhook' };
   // the selected channel goes with the redeploy as FF_TAG: Portainer, not the updater, decides which images a Portainer stack runs
-  if (ctx.cfg.UPDATE_CHANNEL === 'pinned' && !ctx.cfg.UPDATE_VERSION) return { ok: false, status: null, error: 'no_target', step: mode === 'webhook' ? 'webhook' : 'stack' };
+  if (!vars && ctx.cfg.UPDATE_CHANNEL === 'pinned' && !ctx.cfg.UPDATE_VERSION) return { ok: false, status: null, error: 'no_target', step: mode === 'webhook' ? 'webhook' : 'stack' };
   const tag = channelTag(ctx.cfg.UPDATE_CHANNEL, ctx.cfg.UPDATE_VERSION);
   const timeout = () => AbortSignal.timeout(30_000);
   // redirect manual everywhere: fetch would follow a redirect to another origin with the x-api-key header (and the webhook
@@ -252,9 +258,17 @@ export async function triggerUpdate(ctx: Ctx, mode: 'webhook' | 'api', onLate?: 
     };
     const stack = await getJson<{ Env?: unknown[] | null; GitConfig?: { ReferenceName?: string; Authentication?: { Username?: unknown } | null } | null; EndpointId?: unknown }>(`/api/stacks/${id}`);
     if (typeof stack === 'number') return fail(stack, 'portainer', step);
+    // an env that is not a list cannot be sent back whole: sending only the changed variables would wipe the rest
+    if (vars && stack.Env != null && !Array.isArray(stack.Env)) return fail(null, 'portainer', step);
+    // the livetv graphics unit set by hand in the stack env wins over the switch: never overwritten, nothing is sent
+    const gpu = !!vars && Object.hasOwn(vars, GPU_DEVICE_VAR);
+    if (gpu && Array.isArray(stack.Env) && gpuHandSet(stack.Env)) return fail(null, 'gpu_manual', step);
     const endpoint = Number.isInteger(stack.EndpointId) && (stack.EndpointId as number) > 0 ? stack.EndpointId as number : ctx.cfg.PORTAINER_ENDPOINT_ID;
     const eid = `endpointId=${endpoint}`;
-    const env = withTag(stack.Env ?? [], tag); // Portainer replaces the stack env with what we send: all of it back, FF_TAG set
+    // Portainer replaces the stack env with what we send: all of it back, FF_TAG set (or, changing only `vars`, left as it is)
+    const env = vars ? withEnv(Array.isArray(stack.Env) ? stack.Env : [], vars) : withTag(stack.Env ?? [], tag);
+    // a variables-only redeploy pulls nothing: the services keep their images, only those using the variables are recreated
+    const pull = !vars;
     let r: Response | 'pending';
     step = 'redeploy';
     if (stack.GitConfig) {
@@ -267,16 +281,19 @@ export async function triggerUpdate(ctx: Ctx, mode: 'webhook' | 'api', onLate?: 
       const auth = user ? { repositoryAuthentication: true, repositoryUsername: user, repositoryPassword: '' } : {};
       r = await send(`${base}/api/stacks/${id}/git/redeploy?${eid}`, {
         method: 'PUT', headers: { ...headers, 'content-type': 'application/json' },
-        body: JSON.stringify({ repositoryReferenceName: stack.GitConfig.ReferenceName, ...auth, env, prune: false, pullImage: true, repullImageAndRedeploy: true }),
+        body: JSON.stringify({ repositoryReferenceName: stack.GitConfig.ReferenceName, ...auth, env, prune: false, pullImage: pull, repullImageAndRedeploy: pull }),
       });
     } else {
       step = 'stack_file';
       const file = await getJson<{ StackFileContent?: string }>(`/api/stacks/${id}/file`);
       if (typeof file === 'number') return fail(file, 'portainer', step);
+      // a web-editor stack sends its own file back: without compose.prod.yaml's two GPU lines on livetv the redeploy would change
+      // nothing, so it is refused before the PUT (the admin pastes the lines once)
+      if (gpu && !hasGpuLines(file.StackFileContent ?? '')) return fail(null, 'gpu_compose_lines', step);
       step = 'redeploy';
       r = await send(`${base}/api/stacks/${id}?${eid}`, {
         method: 'PUT', headers: { ...headers, 'content-type': 'application/json' },
-        body: JSON.stringify({ stackFileContent: file.StackFileContent, env, prune: false, pullImage: true, repullImageAndRedeploy: true }),
+        body: JSON.stringify({ stackFileContent: file.StackFileContent, env, prune: false, pullImage: pull, repullImageAndRedeploy: pull }),
       });
     }
     return await started(r);
@@ -289,15 +306,53 @@ export async function triggerUpdate(ctx: Ctx, mode: 'webhook' | 'api', onLate?: 
 }
 
 /**
+ * The values of `names` in the Portainer stack's env (API mode), for what a page shows; null when the API is not set up or Portainer
+ * does not answer with a stack. Only those names leave here: never another variable, the key, the URL or Portainer's text. The same
+ * request rules as the redeploy (redirect manual, a timeout).
+ */
+export async function portainerStackVars(ctx: Ctx, names: readonly string[]): Promise<Record<string, string> | null> {
+  if (portainerMode(ctx) !== 'api') return null;
+  try {
+    const r = await ctx.fetchImpl(`${ctx.cfg.PORTAINER_URL!.replace(/\/+$/, '')}/api/stacks/${encodeURIComponent(ctx.cfg.PORTAINER_STACK_ID!)}`, {
+      headers: { 'x-api-key': ctx.cfg.PORTAINER_API_KEY! }, redirect: 'manual', signal: AbortSignal.timeout(4_000),
+    });
+    if (!r.ok) { void r.body?.cancel().catch(() => undefined); return null; }
+    const env = ((await r.json()) as { Env?: unknown } | null)?.Env ?? [];
+    if (!Array.isArray(env)) return null;
+    const out: Record<string, string> = {};
+    for (const e of env) {
+      const { name, value } = (e ?? {}) as { name?: unknown; value?: unknown };
+      if (typeof name === 'string' && names.includes(name) && !Object.hasOwn(out, name)) out[name] = typeof value === 'string' ? value : '';
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A Portainer redeploy that changes only stack variables (the livetv graphics unit, updater.ts setLivetvGpu), through the API: the
+ * stack env with exactly `vars` changed, everything else (FF_TAG too) sent back as it is, no image pulled. The caller audits the start
+ * and the result itself (`audit.action`); a refusal that only comes after "started" is audited here as `{...audit.meta, outcome}`.
+ * It holds the single redeploy slot only until Portainer answers (no redeploy record: envRedeploy).
+ */
+export interface EnvRedeploy { vars: EnvChange; audit: { action: string; meta: Record<string, unknown> } }
+
+/**
  * The Portainer redeploy, audited twice: system.update before the call (from/to, the mode; it survives Portainer recreating
  * this backend mid-call) and system.update_result after it (started, or failed with error/step/status/code, never the URL).
  * `actor` null = the automatic update. Used by Admin -> Update without the updater and by the updater path when the stack is
- * Portainer's (updater.ts startJob / autoUpdateTick).
+ * Portainer's (updater.ts startJob / autoUpdateTick). `opts.env`: a variables-only redeploy (EnvRedeploy, envRedeploy) in the same
+ * single slot, not an update (no record, no system.update audit, no GitHub lookup).
  */
-export async function redeployViaPortainer(ctx: Ctx, actor: string | null, mode: 'webhook' | 'api', info?: UpdateInfo, opts: { updater?: boolean; forced?: boolean } = {}): Promise<TriggerResult> {
+export async function redeployViaPortainer(ctx: Ctx, actor: string | null, mode: 'webhook' | 'api', info?: UpdateInfo, opts: { updater?: boolean; forced?: boolean; env?: EnvRedeploy } = {}): Promise<TriggerResult> {
+  const envOnly = opts.env;
+  // a webhook cannot set variables: refused before the slot is taken, nothing is sent
+  if (envOnly && mode !== 'api') return { ok: false, status: null, error: 'webhook_env', step: 'webhook' };
   // one redeploy at a time, across backend instances: a second start while one runs is refused (busy), nothing is sent
   const id = await claimRedeploy(ctx);
   if (!id) return { ok: false, status: null, error: 'busy', step: mode === 'webhook' ? 'webhook' : 'stack' };
+  if (envOnly) return envRedeploy(ctx, actor, id, envOnly);
   const auto = actor ? {} : { auto: true };
   let i: UpdateInfo;
   try {
@@ -333,5 +388,29 @@ export async function redeployViaPortainer(ctx: Ctx, actor: string | null, mode:
     mode, toVersion: i.release?.version ?? null, ...auto,
     ...(r.ok ? { result: 'started' } : { result: 'failed', error: r.error, step: r.step, status: r.status, ...(r.code ? { code: r.code } : {}) }),
   });
+  return r;
+}
+
+/**
+ * The variables-only redeploy (EnvRedeploy) in the claimed slot `id`: only the claim, never a redeploy record (Admin -> Update and the
+ * Systemcheck follow updates, and judge backend, gateway and web, which a switch does not recreate). The slot is given back on
+ * Portainer's answer, whatever its stack status, or runs out by itself (two minutes) while the answer is still pending; a refusal that
+ * only comes after "started" is audited as the caller's action.
+ */
+async function envRedeploy(ctx: Ctx, actor: string | null, id: string, e: EnvRedeploy): Promise<TriggerResult> {
+  const late = (a: LateAnswer) => {
+    void abandonRedeploy(ctx, id);
+    // no answer, or a proxy in front of Portainer giving up, is not Portainer's verdict; a 2xx whose stack is in error is
+    if (a.ok || (!a.deploy && (a.status === null || a.status >= 502))) return;
+    void audit(ctx, actor, e.audit.action, undefined, { ...e.audit.meta, outcome: 'portainer' }).catch(() => undefined);
+  };
+  let r: TriggerResult;
+  try {
+    r = await triggerUpdate(ctx, 'api', late, e.vars);
+  } catch (err) {
+    await abandonRedeploy(ctx, id);
+    throw err;
+  }
+  if (!r.ok || !r.pending) await abandonRedeploy(ctx, id);
   return r;
 }

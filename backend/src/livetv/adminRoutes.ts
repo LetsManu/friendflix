@@ -9,12 +9,13 @@ import { bounded } from '../health.js';
 import type { Ctx } from '../ctx.js';
 import { roleExists } from '../rolecat.js';
 import { loadSession, requireAdmin, sessionHash } from '../session.js';
-import { LIVETV_GPU_MODES, setLivetvGpu, startLivetvJob, updaterView, type LivetvOp } from '../updater.js';
+import { LIVETV_GPU_MODES, portainerStack, setLivetvGpu, startLivetvJob, updaterView, type LivetvOp } from '../updater.js';
+import { portainerMode, portainerStackVars } from '../updates.js';
 import { mediaOp } from '../mediaserver/client.js';
 import { dropLivetvProof } from './client.js';
 import { detectLivetv, enableBenchmark, livetvInstalled, livetvSystem } from './detect.js';
 import { LivetvError } from './client.js';
-import { gpuAdvice } from './gpu.js';
+import { GPU_VARS, RENDER_NODE, gpuAdvice, portainerGpu } from './gpu.js';
 import {
   ChannelRefusal, LOGO_MAX_BYTES, LOGO_MIMES, MAX_BULK_TEST, adminChannel, bulkBody, bulkChannels, bulkTest, channelPatch, channelQuery, dropLogo, epgSearchQuery,
   listChannels, orderBody as channelOrderBody, orderChannels, patchChannel, importDueFor, readEpgPin, searchEpgChannels, setEpgPin, setLogo, testChannel,
@@ -57,7 +58,6 @@ function justFinished(job: { action: string; state: string; finishedAt: string |
 
 const disableBody = z.object({ removeImage: z.boolean(), removeCache: z.boolean() });
 const gpuBody = z.object({ mode: z.enum(LIVETV_GPU_MODES) }).strict();
-const RENDER_NODE = /^renderD[0-9]{1,4}$/;
 const startLiveBody = z.object({ startLive: z.boolean() }).strict();
 
 // ---- channel groups (spec §9.3) ----
@@ -110,6 +110,18 @@ export function livetvAdminRoutes(app: FastifyInstance, ctx: Ctx) {
     try { await ctx.settings.save({ LIVETV_WANTED: value ? 'true' : 'false' }, actor); } catch { log.warn({ key: 'LIVETV_WANTED' }, 'livetv wanted flag not stored'); }
   }
 
+  /**
+   * the two GPU variables of the Portainer stack (API mode), read at most every 10 s (the page polls); dropped after a switch. Only
+   * those two names are kept, and only what portainerGpu makes of them reaches the page.
+   */
+  let stackMemo: { at: number; v: Record<string, string> | null } | undefined;
+  async function stackGpuVars(): Promise<Record<string, string> | null> {
+    if (stackMemo && Date.now() - stackMemo.at < MEMO_MS) return stackMemo.v;
+    const v = await portainerStackVars(ctx, GPU_VARS);
+    stackMemo = { at: Date.now(), v };
+    return v;
+  }
+
   app.get('/api/admin/livetv/state', admin, async (_req, reply) => {
     reply.header('cache-control', 'no-store');
     const view = await updaterView(ctx);
@@ -120,6 +132,10 @@ export function livetvAdminRoutes(app: FastifyInstance, ctx: Ctx) {
     const jellyfin = det.installed ? await jellyfinHwAccel() : null;
     const status = view.present && 'status' in view ? view.status : null;
     const sys = det.installed ? await livetvSystem(ctx) : null;
+    // a Portainer stack: the switch sets two stack variables through Portainer's API ('api') or gives the lines to add ('webhook');
+    // null = the updater's own switch (or none). Its view comes from the stack env and livetv's own report, never the updater's state
+    const portainer = status && portainerStack(ctx, status) ? portainerMode(ctx) : null;
+    const gpuView = portainer ? portainerGpu(portainer === 'api' ? await stackGpuVars() : undefined, sys) : status?.livetv?.gpu ?? null;
     return {
       installed: det.installed, reachable: det.reachable, version: det.version,
       wanted: ctx.cfg.LIVETV_WANTED === 'true', offerHidden: ctx.cfg.LIVETV_OFFER_HIDDEN === 'true',
@@ -130,8 +146,10 @@ export function livetvAdminRoutes(app: FastifyInstance, ctx: Ctx) {
         // state: absent | disabled | enabled | stop_failed; error: why an update turned it off on its own (null = none); null = an updater from before livetv
         livetv: status?.livetv ? { state: status.livetv.state, container: status.livetv.container, error: status.livetv.error } : null,
         // the graphics unit of livetv (Einstellungen): the choice, what the last start got, a manual overlay that wins, why not used;
-        // null = an updater from before the switch (or none)
-        gpu: status?.livetv?.gpu ?? null,
+        // null = an updater from before the switch (or none). In a Portainer stack the same shape from the stack env (livetv/gpu.ts
+        // portainerGpu; error 'portainer': the stack could not be read)
+        gpu: gpuView,
+        portainer,
       },
       envLine: ENV_LINE,
       // the measurement launched when livetv first appeared after enabling: started (= launched; its result shows on the conversions
@@ -211,8 +229,11 @@ export function livetvAdminRoutes(app: FastifyInstance, ctx: Ctx) {
 
   /**
    * `POST /api/admin/livetv/gpu { mode: off | dri | nvidia }`: stored by the updater; while livetv runs it is recreated with the choice
-   * (202 with the job), else 200 with the stored choice. Refusals are fixed codes (no_updater, foreign_stack, updater_outdated,
-   * gpu_manual: a compose file sets it, busy). Audited `livetv.gpu` with the mode and the outcome.
+   * (202 with the job), else 200 with the stored choice. A Portainer stack (updater.ts livetvGpuPortainer): 202 `{ gpu, redeploy: true }`
+   * once Portainer has the redeploy (API), 409 `{ error: 'gpu_env_needed', lines }` with a webhook only. Refusals are fixed codes
+   * (no_updater, foreign_stack, updater_outdated, gpu_manual: a compose file or the stack env sets it, gpu_manual_portainer: NVIDIA by
+   * hand in Portainer, gpu_compose_lines: a web-editor stack without the two GPU lines, gpu_missing, gpu_group, busy; 502 portainer / portainer_unreachable with status, step, code as Admin -> Update). Audited
+   * `livetv.gpu` with the mode and the outcome.
    */
   const gpuLimited = { ...admin, config: { rateLimit: { max: 5, timeWindow: '2 minutes', keyGenerator: () => 'livetv-gpu', hook: 'preHandler' as const } } };
   app.post('/api/admin/livetv/gpu', gpuLimited, async (req, reply) => {
@@ -220,10 +241,15 @@ export function livetvAdminRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!b) return reply;
     const actor = req.user!.id;
     const r = await setLivetvGpu(ctx, b.mode, actor);
-    await audit(ctx, actor, 'livetv.gpu', undefined, { mode: b.mode, outcome: r.ok ? (r.job ? 'started' : 'stored') : r.error });
+    const started = r.ok && ('redeploy' in r || r.job !== null);
+    await audit(ctx, actor, 'livetv.gpu', undefined, { mode: b.mode, outcome: r.ok ? (started ? 'started' : 'stored') : r.error });
     if (!r.ok) {
-      req.log.warn({ error: r.error }, 'livetv gpu switch refused');
-      return reply.code(r.status).send({ error: r.error });
+      req.log.warn({ error: r.error, ...(r.portainer ?? {}) }, 'livetv gpu switch refused');
+      return reply.code(r.status).send({ error: r.error, ...(r.lines ? { lines: r.lines } : {}), ...(r.portainer ?? {}) });
+    }
+    if ('redeploy' in r) {
+      stackMemo = undefined; // the next state read sees the new stack env
+      return reply.code(202).send({ gpu: r.gpu, redeploy: true });
     }
     return reply.code(r.job ? 202 : 200).send({ gpu: r.gpu, job: r.job });
   });

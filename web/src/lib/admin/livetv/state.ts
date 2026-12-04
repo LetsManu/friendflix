@@ -18,8 +18,11 @@ export type LivetvJob = Omit<UpdaterJob, 'action'> & { action: string };
 /** the graphics unit of livetv: off, Intel / AMD (VA-API / QSV through /dev/dri), NVIDIA */
 export type GpuMode = 'off' | 'dri' | 'nvidia';
 export const GPU_MODES: readonly GpuMode[] = ['off', 'dri', 'nvidia'];
-/** why the chosen graphics unit is not used (the updater's code; adminLive.gpuSwitch.err.<code>) */
-export type GpuError = 'gpu_missing' | 'gpu_group' | 'nvidia_missing' | 'gpu_unusable' | 'overlay_invalid';
+/**
+ * why the chosen graphics unit is not used (the updater's code; adminLive.gpuSwitch.err.<code>); `portainer`: a Portainer stack whose
+ * variables could not be read through Portainer's API
+ */
+export type GpuError = 'gpu_missing' | 'gpu_group' | 'nvidia_missing' | 'gpu_unusable' | 'overlay_invalid' | 'portainer';
 /**
  * the switch as the updater keeps it: the choice (`chosen` = an admin saved one), what livetv's last start got from the generated
  * overlay, a manual overlay in the compose files (it wins: the switch is read-only), why the choice is not used
@@ -42,8 +45,16 @@ export interface LivetvAdminState {
     error: 'unauthorized' | 'invalid_answer' | null;
     /** null = an updater from before livetv */
     livetv: { state: LivetvUpdaterState; container: 'running' | 'exited' | null; error: string | null } | null;
-    /** the graphics unit switch; null = no updater, or one from before the switch */
+    /**
+     * the graphics unit switch; null = no updater, or one from before the switch. In a Portainer stack (`portainer` set) the same shape
+     * from the stack's two GPU variables (API) and livetv's own report: `chosen` = one of the variables is set (never in webhook mode)
+     */
     gpu: LivetvGpu | null;
+    /**
+     * a Portainer stack and how its switch works: 'api' = FriendFlix sets the two stack variables and Portainer recreates livetv,
+     * 'webhook' = the admin adds the lines in Portainer; null = an own stack, no updater, or a foreign stack without Portainer set up
+     */
+    portainer: 'api' | 'webhook' | null;
   };
   envLine: string;
   benchmark: EnableBenchmark | null;
@@ -103,10 +114,11 @@ export const settled = (target: Settle, installed: boolean): boolean => target =
  * never "läuft"); the job's steps while one runs; "checking" for a moment after an enable ended and detection has not caught up
  * (`settling`); "turned on but not running" (wanted, or a livetv container in a foreign stack, nothing detected); else the offer. `settle`: the wait that is still open.
  */
-export function phase(s: LivetvAdminState, settle: Settle): Phase {
+export function phase(s: LivetvAdminState, settle: Settle, gpuRedeploy = false): Phase {
   if (s.installed) return settle === 'off' && !jobRunning(s) ? 'stopping' : 'area';
-  // a new graphics unit recreates a running livetv: the area (and the switch the admin is on) stays while it restarts
-  if (livetvJob(s)?.action === 'livetv-gpu' && (livetvRunning(s) || settle === 'on')) return 'area';
+  // a new graphics unit recreates a running livetv: the area (and the switch the admin is on) stays while it restarts, also while
+  // Portainer recreates it after a switch in a Portainer stack (`gpuRedeploy`: no updater job to tell)
+  if (gpuRedeploy || (livetvJob(s)?.action === 'livetv-gpu' && (livetvRunning(s) || settle === 'on'))) return 'area';
   if (livetvRunning(s)) return 'working';
   if (settle === 'on') return 'settling';
   // the backend keeps `wanted` once it accepted an enable, even when the job then failed or was rolled back: that is not "turned on"
@@ -124,7 +136,7 @@ export function phase(s: LivetvAdminState, settle: Settle): Phase {
  */
 export const foreignOn = (s: LivetvAdminState): boolean => s.updater.stack === 'foreign' && (s.updater.livetv?.container ?? null) !== null;
 
-const ERRORS = ['pull_failed', 'verify_failed', 'restart_failed', 'unhealthy', 'unexpected_image', 'config_mismatch', 'compose_config', 'updater_outdated', 'compose_outdated', 'network_missing', 'stop_failed', 'interrupted', 'no_target', 'updater_error', 'not_found', 'unauthorized', 'remove_failed', 'rollback_failed', 'no_updater', 'foreign_stack', 'busy', 'registry_failed', 'tag_failed', 'gpu_manual'] as const;
+const ERRORS = ['pull_failed', 'verify_failed', 'restart_failed', 'unhealthy', 'unexpected_image', 'config_mismatch', 'compose_config', 'updater_outdated', 'compose_outdated', 'network_missing', 'stop_failed', 'interrupted', 'no_target', 'updater_error', 'not_found', 'unauthorized', 'remove_failed', 'rollback_failed', 'no_updater', 'foreign_stack', 'busy', 'registry_failed', 'tag_failed', 'gpu_manual', 'gpu_manual_portainer', 'gpu_compose_lines', 'portainer', 'portainer_unreachable'] as const;
 export type ErrorKey = (typeof ERRORS)[number] | 'generic';
 /** the message key (adminLive.err.<key>) of an updater / route code; an unknown code is "generic", never shown raw */
 export function errorKey(code: string | null | undefined): ErrorKey {
@@ -139,11 +151,13 @@ export function gpuKey(a: GpuAdvice | null): 'needsOverlay' | 'needsRenderGid' |
 
 /**
  * What the switch starts with: the saved choice, or (never saved) what the host has: NVIDIA when Docker has its runtime, else
- * Intel / AMD when there is a render node, else off. A manual overlay shows what the compose file sets.
+ * Intel / AMD when there is a render node, else off. A manual overlay shows what the compose file sets. A Portainer stack
+ * (`portainer`) always shows what applies (an admin who switched off removed both variables, so `chosen` is false again): the unit
+ * found is only marked "Erkannt", never suggested.
  */
-export function gpuPreselect(g: LivetvGpu | null, hw: GpuHardware | null): GpuMode {
+export function gpuPreselect(g: LivetvGpu | null, hw: GpuHardware | null, portainer = false): GpuMode {
   if (g?.manual) return g.manual;
-  if (g?.chosen) return g.mode;
+  if (g?.chosen || portainer) return g?.mode ?? 'off';
   return detectedGpu(hw) ?? g?.mode ?? 'off';
 }
 /** the graphics unit the host has (the "Erkannt" mark): NVIDIA before a render node; null = none found or not known */
@@ -152,14 +166,51 @@ export const detectedGpu = (hw: GpuHardware | null): Exclude<GpuMode, 'off'> | n
 export type GpuLock = 'noUpdater' | 'foreign' | 'outdated' | 'manual' | null;
 /**
  * why the switch cannot be used here (it shows read-only with that note): no own-stack updater (the manual compose file is the way, see
- * the guide), a Portainer stack, an updater from before the switch, a manual overlay in the compose files (it wins)
+ * the guide), a foreign stack without Portainer's API or webhook set up, an updater from before the switch, a manual overlay in the
+ * compose files or a hand-set variable in the Portainer stack (it wins). A Portainer stack with API or webhook uses the switch.
  */
 export function gpuLock(s: LivetvAdminState): GpuLock {
+  if (s.updater.portainer && s.updater.gpu) return s.updater.gpu.manual ? 'manual' : null;
   if (s.updater.stack === 'foreign') return 'foreign';
   if (!s.updater.available) return 'noUpdater';
   if (!s.updater.gpu) return 'outdated';
   return s.updater.gpu.manual ? 'manual' : null;
 }
+/**
+ * whether *Übernehmen* has something to do: a choice other than the stored one, or (own stack, never saved) the unit found as a
+ * suggestion. Never while locked, and never NVIDIA in a Portainer stack (set by hand there, the card says how).
+ */
+export function gpuDirty(s: LivetvAdminState, choice: GpuMode): boolean {
+  const g = s.updater.gpu, way = s.updater.portainer;
+  if (gpuLock(s) || !g || (way && choice === 'nvidia')) return false;
+  return choice !== g.mode || (!way && !g.chosen && choice !== 'off');
+}
+/** NVIDIA in a Portainer stack: not set by the switch, the card shows how to add it by hand */
+export const gpuNvidiaManual = (s: LivetvAdminState, choice: GpuMode): boolean => !!s.updater.portainer && !gpuLock(s) && choice === 'nvidia';
+
+/**
+ * the lines of a refused switch in a webhook-only Portainer stack (409 gpu_env_needed): the variables to add in Portainer, [] = remove
+ * both; null = another answer
+ */
+export function gpuEnvLines(body: unknown): string[] | null {
+  const b = body as { error?: unknown; lines?: unknown } | null;
+  if (!b || b.error !== 'gpu_env_needed' || !Array.isArray(b.lines) || !b.lines.every((l) => typeof l === 'string')) return null;
+  return b.lines as string[];
+}
+/** the message key of a refused switch: no usable render node has the card's own text, the rest adminLive.err.<code> */
+export function gpuRefusalKey(code: string | null | undefined): string {
+  return code === 'gpu_missing' || code === 'gpu_group' ? `adminLive.gpuSwitch.err.${code}` : `adminLive.err.${errorKey(code)}`;
+}
+
+/** how long the page follows Portainer recreating livetv after a switch (API mode) before it takes the state as it is */
+export const GPU_REDEPLOY_MS = 90_000;
+/** Portainer recreated livetv with the asked unit: it is detected and reports that unit (off: none) */
+export function gpuRedeployed(s: LivetvAdminState, mode: GpuMode): boolean {
+  if (!s.installed) return false;
+  const applied = s.updater.gpu?.applied ?? null;
+  return mode === 'off' ? applied === null : applied === mode;
+}
+
 /** the manual overlay's file name (the read-only note names it) */
 export const manualFile = (m: 'dri' | 'nvidia'): string => (m === 'nvidia' ? 'compose.livetv-nvidia.yaml' : 'compose.livetv-gpu.yaml');
 

@@ -51,6 +51,10 @@ const dict: Translation<typeof de> = {
     registry_failed: 'Kayıt defterine (registry) ulaşılamadı. Hiçbir şey indirilmedi veya başlatılmadı. Birazdan tekrar deneyin.',
     tag_failed: 'İndirilen imaj yerel olarak etiketlenemedi (docker image tag). Hiçbir şey başlatılmadı.',
     gpu_manual: 'Grafik birimi Compose dosyasıyla ayarlanmış ve burada değiştirilemez.',
+    gpu_manual_portainer: 'Bir Portainer yığınında NVIDIA elle kurulur (kılavuza bakın).',
+    gpu_compose_lines: 'Portainer yığınınızın Compose dosyasında iki GPU satırı henüz yok: güncel compose.prod.yaml dosyasındaki devices ve group_add satırlarını bir kez livetv hizmetine yapıştırın, ardından tekrar deneyin.',
+    portainer: 'Portainer isteği reddetti. Portainer’da yığını ve Admin → Ayarlar → Güncellemeler altında Portainer ayarlarını kontrol edin.',
+    portainer_unreachable: 'Portainer’a ulaşılamıyor. Admin → Ayarlar → Güncellemeler altında PORTAINER_URL’i kontrol edin.',
     updaterBusy: 'Şu anda bir güncelleme çalışıyor. Bittikten sonra tekrar deneyin.',
     tooSoon: 'Çok fazla deneme. Birkaç dakika bekleyin.',
     generic: 'Bu işe yaramadı.',
@@ -106,9 +110,18 @@ const dict: Translation<typeof de> = {
       nvidia: 'Canlı TV grafik birimini kullanıyor (NVIDIA).',
     },
     manual: 'Compose dosyasıyla ayarlandı (<kbd>{file}</kbd>). Yalnızca orada değiştirilebilir.',
+    portainer: {
+      redeploying: 'Portainer Canlı TV’yi yeniden oluşturuyor …',
+      notApplied: 'Canlı TV grafik birimini henüz kullanmıyor. Portainer’da yığının günlüklerini ve Compose dosyasında livetv için iki GPU satırı olduğunu kontrol edin.',
+      manual: 'Portainer yığınınızda elle ayarlandı. Yalnızca orada değiştirilebilir (kılavuza bakın).',
+      nvidia: 'NVIDIA, Portainer’da elle kurulur (kılavuza bakın).',
+      addLines: 'Yalnızca webhook ile FriendFlix yığını kendisi değiştiremez. Portainer → Stacks → yığınınız → Environment variables: bu satırları ekleyin, ardından “Update the stack”. Compose dosyasında livetv için iki GPU satırı olmalı.',
+      removeLines: 'Yalnızca webhook ile FriendFlix yığını kendisi değiştiremez. Portainer → Stacks → yığınınız → Environment variables: <kbd>LIVETV_GPU_DEVICE</kbd> ve <kbd>LIVETV_RENDER_GID</kbd> değişkenlerini silin, ardından “Update the stack”.',
+      linesLabel: 'Yığının ortam değişkenleri için satırlar',
+    },
     lock: {
       noUpdater: 'Grafik birimini güncelleyici ayarlar. Güncelleyici olmadan bu yalnızca Compose dosyasıyla olur (kılavuza bakın).',
-      foreign: 'Bu yığını Portainer veya başka bir araç yönetiyor: Canlı TV GPU dosyasını orada ekleyin (kılavuza bakın).',
+      foreign: 'Bu yığını Portainer veya başka bir araç yönetiyor. Portainer ile: API’sini veya webhook’unu Admin → Ayarlar → Güncellemeler altında girin, sonra burada çalışır (kılavuza bakın).',
       outdated: 'Bu güncelleyici bu anahtarı henüz tanımıyor. Önce güncelleyiciyi güncelleyin (Admin → Güncelleme → “Güncelleyiciyi güncelle”).',
     },
     err: {
@@ -117,6 +130,7 @@ const dict: Translation<typeof de> = {
       nvidia_missing: 'Docker’da NVIDIA Container Toolkit yok: Canlı TV NVIDIA olmadan, işlemcide çalışıyor.',
       gpu_unusable: 'Canlı TV grafik birimiyle başlamadı ve şimdi onsuz, işlemcide çalışıyor.',
       overlay_invalid: 'Grafik birimi için oluşturulan dosya değiştirilmiş ve kullanılmıyor. Seçimi yeniden uygulayın.',
+      portainer: 'Yığın Portainer’da okunamadı. Admin → Ayarlar → Güncellemeler altında Portainer ayarlarını kontrol edin.',
     },
   },
   status: {

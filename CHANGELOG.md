@@ -4,6 +4,9 @@ All notable changes, grouped by what you notice. Each release has its own sectio
 
 ## [Unreleased]
 
+### Admin
+- **The Live TV GPU switch now works in a Portainer stack (*Grafikeinheit für Live-TV*).** It was locked there before. With Portainer's API set up (*Admin → Einstellungen → Updates*), *Übernehmen* sets two variables of the stack and has Portainer recreate Live TV (*Portainer setzt Live-TV neu auf …*): every other variable, `FF_TAG` included, stays as it is and no image is pulled, so the switch never updates FriendFlix; a stack from Git re-clones its compose file at its reference on that redeploy. With only the webhook, *Übernehmen* shows the two lines to add once under *Environment variables* (with a copy button), or which two to delete for *Aus*, then *Update the stack*. NVIDIA stays a manual step in a Portainer stack. `compose.prod.yaml` gained two lines on `livetv` (`devices` and `group_add` read from `LIVETV_GPU_DEVICE` and `LIVETV_RENDER_GID`) that do nothing while those are unset; Portainer stacks from Git get them with the next update, nothing to do; a stack from Portainer's web editor, or from Git out of your own copy of the repository, needs the two lines pasted into its `livetv` service once ([docs/livetv.md](docs/livetv.md#gpu)).
+
 ## [4.1.0] – Donut – 2026-12-04
 
 ### Admin

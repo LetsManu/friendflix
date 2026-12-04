@@ -8,8 +8,8 @@ import { join } from 'node:path';
  * adds by hand. The updater writes a small compose overlay into its own state volume (never the project directory, never a file of
  * the admin's) from one of two fixed templates and hands it to compose as one more `-f` on the commands that render or start livetv.
  * Before every use the file is read back and must be exactly the template for what the state recorded: only the livetv service, only
- * `devices` (exactly /dev/dri) and `group_add` (1–4 distinct numeric group ids, never 0) for Intel / AMD, or exactly the NVIDIA
- * reservation of compose.livetv-nvidia.yaml. Anything else is not used (`overlay_invalid`). The manual overlays in the recorded
+ * `devices` (exactly /dev/dri) and `group_add` (1–4 distinct numeric group ids, never 0 and never one of BASE_GIDS; left out when the
+ * render group is one of those) for Intel / AMD, or exactly the NVIDIA reservation of compose.livetv-nvidia.yaml. Anything else is not used (`overlay_invalid`). The manual overlays in the recorded
  * compose files win: then nothing is generated.
  */
 export const LIVETV_GPU_MODES = ['off', 'dri', 'nvidia'] as const;
@@ -30,6 +30,11 @@ export const OVERLAY_FILE = 'livetv-gpu.generated.yaml';
 export const MANUAL_OVERLAYS: Readonly<Record<string, LivetvGpuKind>> = { 'compose.livetv-gpu.yaml': 'dri', 'compose.livetv-nvidia.yaml': 'nvidia' };
 /** at most this many render group ids (the media server template's limit) */
 export const MAX_GIDS = 4;
+/**
+ * the groups compose.prod.yaml already gives livetv (`group_add: ["10001", "${LIVETV_RENDER_GID:-65534}"]`): compose refuses the same
+ * id twice in the merged list, so the overlay never names them (a render node of one of these groups is readable without it)
+ */
+export const BASE_GIDS: readonly number[] = [10001, 65534];
 /** the state directory as it may reach a compose command line (absolute, plain characters, no `..`) */
 const DIR_RE = /^\/[A-Za-z0-9._/-]{0,200}$/;
 
@@ -44,18 +49,22 @@ const NVIDIA = `${HEAD}services:
               count: 1
               capabilities: [gpu, video]
 `;
-const DRI_RE = /^services:\n {2}livetv:\n {4}devices: \["\/dev\/dri:\/dev\/dri"\]\n {4}group_add: \[("[1-9][0-9]{0,4}"(?:, "[1-9][0-9]{0,4}"){0,3})\]\n$/;
+const DRI_RE = /^services:\n {2}livetv:\n {4}devices: \["\/dev\/dri:\/dev\/dri"\]\n(?: {4}group_add: \[("[1-9][0-9]{0,4}"(?:, "[1-9][0-9]{0,4}"){0,3})\]\n)?$/;
 
-/** 1–4 distinct integers from 1 to 65535 (group 0 would hand livetv root's group) */
+/** 1–4 distinct integers from 1 to 65535 (group 0 would hand livetv root's group), none of BASE_GIDS (a duplicate makes compose refuse livetv) */
 export function validGids(gids: readonly number[]): boolean {
-  return gids.length >= 1 && gids.length <= MAX_GIDS && new Set(gids).size === gids.length && gids.every((g) => Number.isInteger(g) && g >= 1 && g <= 65535);
+  return gids.length >= 1 && gids.length <= MAX_GIDS && new Set(gids).size === gids.length && gids.every((g) => Number.isInteger(g) && g >= 1 && g <= 65535 && !BASE_GIDS.includes(g));
 }
 
-/** the overlay text for a graphics unit; throws on gids that do not qualify (nothing else is ever written) */
+/**
+ * the overlay text for a graphics unit; throws on gids that do not qualify (nothing else is ever written). dri without gids: /dev/dri
+ * alone (its render group is one livetv already has, BASE_GIDS)
+ */
 export function renderOverlay(kind: LivetvGpuKind, gids: readonly number[] = []): string {
   if (kind === 'nvidia') return NVIDIA;
-  if (!validGids(gids)) throw new Error('invalid render gids');
-  return `${HEAD}services:\n  livetv:\n    devices: ["/dev/dri:/dev/dri"]\n    group_add: [${gids.map((g) => `"${g}"`).join(', ')}]\n`;
+  if (gids.length && !validGids(gids)) throw new Error('invalid render gids');
+  const groups = gids.length ? `    group_add: [${gids.map((g) => `"${g}"`).join(', ')}]\n` : '';
+  return `${HEAD}services:\n  livetv:\n    devices: ["/dev/dri:/dev/dri"]\n${groups}`;
 }
 
 /** what an overlay text is: exactly one of the two templates (with its gids), or null for anything else */
@@ -64,7 +73,8 @@ export function parseOverlay(text: string): { kind: LivetvGpuKind; gids: number[
   if (!text.startsWith(HEAD)) return null;
   const m = DRI_RE.exec(text.slice(HEAD.length));
   if (!m) return null;
-  const gids = m[1]!.split(', ').map((g) => Number(g.slice(1, -1)));
+  if (m[1] === undefined) return { kind: 'dri', gids: [] };
+  const gids = m[1].split(', ').map((g) => Number(g.slice(1, -1)));
   // the template again from what was read: catches a repeated id, one above 65535 and any other spelling
   return validGids(gids) && renderOverlay('dri', gids) === text ? { kind: 'dri', gids } : null;
 }
@@ -126,7 +136,8 @@ export interface GpuHardware { dri: ReadonlyArray<{ gid: number }>; nvidia: bool
 /**
  * The overlay for `mode` from a fresh look at the host (`detect`), right before livetv starts: written for a usable graphics unit,
  * removed otherwise (off, a manual overlay, nothing usable: then with the reason). dri carries every distinct render group id (group 0
- * never: a node only root's group may read gives `gpu_group`). Answers what compose will use.
+ * never: a node only root's group may read gives `gpu_group`; BASE_GIDS never: livetv has them already, so a render node of only those
+ * groups gives /dev/dri alone). Answers what compose will use.
  */
 export async function prepareOverlay(overlay: Pick<GpuOverlay, 'write' | 'remove'>, mode: LivetvGpuMode, manual: LivetvGpuKind | null, detect: () => Promise<GpuHardware>):
   Promise<{ applied: LivetvGpuKind | null; gids: number[]; error: LivetvGpuError | null }> {
@@ -142,8 +153,9 @@ export async function prepareOverlay(overlay: Pick<GpuOverlay, 'write' | 'remove
     return { applied: 'nvidia', gids: [], error: null };
   }
   if (!hw.dri.length) return none('gpu_missing');
-  const gids = [...new Set(hw.dri.map((n) => n.gid).filter((g) => Number.isInteger(g) && g >= 1 && g <= 65535))].slice(0, MAX_GIDS);
-  if (!gids.length) return none('gpu_group');
+  const usable = [...new Set(hw.dri.map((n) => n.gid).filter((g) => Number.isInteger(g) && g >= 1 && g <= 65535))];
+  if (!usable.length) return none('gpu_group');
+  const gids = usable.filter((g) => !BASE_GIDS.includes(g)).slice(0, MAX_GIDS);
   if (!write({ kind: 'dri', gids })) return none('overlay_invalid');
   return { applied: 'dri', gids, error: null };
 }

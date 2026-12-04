@@ -4,7 +4,8 @@ import { createHash, createHmac, randomBytes, scryptSync } from 'node:crypto';
 import { portainerFailedAlert, updateFailedAlert, updateStartFailedAlert, type StartFailReason } from './adminAlerts.js';
 import { audit } from './audit.js';
 import type { Ctx } from './ctx.js';
-import { parseMediaStatus, type MediaStatus } from './mediaserver/client.js';
+import { gpuLines, gpuVars, renderGid } from './livetv/gpu.js';
+import { mediaOp, parseMediaStatus, type MediaStatus } from './mediaserver/client.js';
 import { portainerMode, portainerSetup, redeployViaPortainer, updateInfo, type UpdateInfo } from './updates.js';
 
 /**
@@ -262,7 +263,7 @@ export const PENDING = 'updater:pending:';
  * not confirm the stack as its own (an updater from before the stack field cannot refuse itself: on a Portainer stack it would
  * recreate the services without Portainer's variables). Plain compose installs without Portainer keep the updater as before.
  */
-function portainerStack(ctx: Ctx, s: UpdaterStatus): boolean {
+export function portainerStack(ctx: Ctx, s: UpdaterStatus): boolean {
   // Portainer set up only in part (some PORTAINER_* API setting) counts too: the admin is setting up the Portainer way, and an
   // updater that cannot tell the stack (one from before the label check) would only fail with compose_config on it
   return s.stack === 'foreign' || (s.stack !== 'own' && (portainerMode(ctx) !== null || portainerSetup(ctx).missing.length > 0));
@@ -340,20 +341,26 @@ export async function startLivetvJob(ctx: Ctx, op: LivetvOp, actor: string, view
   return job;
 }
 
-export type GpuSwitchResult = { ok: true; job: UpdaterJob | null; gpu: LivetvGpu } | { ok: false; status: number; error: string };
+/**
+ * `job`: the updater's switch (null = stored, livetv not running); `redeploy`: a Portainer stack, its env changed and the redeploy
+ * started. A refusal may carry `lines` (gpu_env_needed: the variables to add by hand) or Portainer's failure (`portainer`: as
+ * Admin -> Update shows it, never a URL or Portainer's text).
+ */
+export type GpuSwitchResult = { ok: true; job: UpdaterJob | null; gpu: LivetvGpu } | { ok: true; redeploy: true; gpu: LivetvGpu }
+  | { ok: false; status: number; error: string; lines?: string[]; portainer?: { status: number | null; step: string; code?: string } };
 
 /**
  * The graphics unit of livetv (Admin → Live-TV → Einstellungen) through the updater (POST /v1/livetv {op: 'gpu', mode}): stored there
  * (the updater needs it at every start of livetv, also after its own restart), and while livetv is enabled a `livetv-gpu` job recreates
- * it (audited like startLivetvJob). A foreign stack and an updater from before the switch are refused up front; a manual overlay in
- * the compose files answers `gpu_manual`.
+ * it (audited like startLivetvJob). A Portainer stack goes through Portainer instead (livetvGpuPortainer); an updater from before the
+ * switch is refused up front; a manual overlay in the compose files answers `gpu_manual`.
  */
 export async function setLivetvGpu(ctx: Ctx, mode: LivetvGpuMode, actor: string, view?: UpdaterView): Promise<GpuSwitchResult> {
   if (!(LIVETV_GPU_MODES as readonly string[]).includes(mode)) return { ok: false, status: 400, error: 'invalid' };
   const pre = view ?? await updaterView(ctx);
   if (!pre.present) return { ok: false, status: 409, error: 'no_updater' };
   if (!('status' in pre)) return { ok: false, status: 502, error: pre.error === 'unauthorized' ? 'unauthorized' : 'updater_error' };
-  if (portainerStack(ctx, pre.status)) return { ok: false, status: 409, error: 'foreign_stack' };
+  if (portainerStack(ctx, pre.status)) return livetvGpuPortainer(ctx, mode, actor, pre.status);
   if (!pre.status.livetv?.gpu) return { ok: false, status: 409, error: 'updater_outdated' };
   const r = await updaterCall(ctx, 'POST', '/v1/livetv', JSON.stringify({ op: 'gpu', mode }));
   if (!r) return { ok: false, status: 409, error: 'no_updater' };
@@ -369,6 +376,41 @@ export async function setLivetvGpu(ctx: Ctx, mode: LivetvGpuMode, actor: string,
   }
   const err = short((r.json as { error?: unknown } | null)?.error, /^[a-z_]{1,40}$/) || 'updater_error';
   return { ok: false, status: r.status === 409 || r.status === 400 ? 409 : 502, error: err };
+}
+
+/**
+ * The switch in a Portainer stack: compose.prod.yaml takes livetv's graphics unit from two stack variables (livetv/gpu.ts), which the
+ * updater cannot set (it never recreates a Portainer stack). NVIDIA stays a hand edit in Portainer (gpu_manual_portainer). dri needs a
+ * render node the updater's `gpu` helper finds (gpu_missing / gpu_group before anything is sent). With the API the stack env goes back
+ * with exactly those two names changed and Portainer redeploys it (the single redeploy slot: busy; FF_TAG and every other variable as
+ * they are, no image pulled; a hand-set LIVETV_GPU_DEVICE answers gpu_manual and a web-editor stack without the two GPU lines
+ * gpu_compose_lines, both before the redeploy); a webhook cannot set variables, so the answer is the lines to add by hand
+ * (gpu_env_needed; nothing sent, no slot taken). Neither set up: foreign_stack as before.
+ */
+async function livetvGpuPortainer(ctx: Ctx, mode: LivetvGpuMode, actor: string, s: UpdaterStatus): Promise<GpuSwitchResult> {
+  const via = portainerMode(ctx);
+  if (!via) return { ok: false, status: 409, error: 'foreign_stack' };
+  if (mode === 'nvidia') return { ok: false, status: 409, error: 'gpu_manual_portainer' };
+  let gid: number | undefined;
+  if (mode === 'dri') {
+    const r = await mediaOp(ctx, { op: 'gpu' });
+    if (!r) return { ok: false, status: 409, error: 'no_updater' };
+    if (r.status !== 200) return { ok: false, status: 502, error: 'updater_error' };
+    const g = renderGid((r.json as { dri?: unknown } | null)?.dri);
+    if (typeof g === 'string') return { ok: false, status: 409, error: g };
+    gid = g;
+  }
+  const vars = gpuVars(mode, gid);
+  if (via === 'webhook') return { ok: false, status: 409, error: 'gpu_env_needed', lines: gpuLines(vars) };
+  const r = await redeployViaPortainer(ctx, actor, 'api', undefined, { updater: s.services.length > 0, env: { vars, audit: { action: 'livetv.gpu', meta: { mode } } } });
+  if (!r.ok && r.error === 'busy') return { ok: false, status: 409, error: 'busy' };
+  // the redeploy could not be recorded (store busy or down): nothing was sent, try again in a moment
+  if (!r.ok && r.error === 'unavailable') return { ok: false, status: 503, error: 'busy' };
+  // a hand-set LIVETV_GPU_DEVICE in the stack env, or a web-editor compose file without the two GPU lines: nothing was sent
+  if (!r.ok && (r.error === 'gpu_manual' || r.error === 'gpu_compose_lines')) return { ok: false, status: 409, error: r.error };
+  if (!r.ok) return { ok: false, status: 502, error: r.error, portainer: { status: r.status, step: r.step, ...(r.code ? { code: r.code } : {}) } };
+  // as the card reads it back from the stack env (livetv/gpu.ts portainerGpu): chosen = a variable is set; applied once livetv reports it
+  return { ok: true, redeploy: true, gpu: { mode, chosen: mode !== 'off', applied: null, manual: null, error: null } };
 }
 
 /**

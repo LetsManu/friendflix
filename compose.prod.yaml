@@ -342,7 +342,13 @@ services:
     pids_limit: ${LIVETV_PIDS_LIMIT:-512}
     mem_limit: ${LIVETV_MEM_LIMIT:-4g}
     # reads bootstrap-livetv: its own signing key only, never INTERNAL_SECRET (the key to the backend's /internal/* routes)
-    group_add: ["10001"]
+    # Graphics unit (Admin -> Live-TV -> Einstellungen, Portainer stacks): FriendFlix sets these two variables in the stack's
+    # environment, nobody edits these lines. LIVETV_GPU_DEVICE=/dev/dri:/dev/dri gives livetv the host's render node and
+    # LIVETV_RENDER_GID=<render group id> its group; unset (the default) livetv gets the host's /dev/null under a harmless extra
+    # name and the unused group 65534 (compose refuses the same id twice), i.e. no graphics unit on any host. Edit them by hand only without the switch.
+    # Inert next to the updater's generated overlay and compose.livetv-gpu.yaml (compose merges the two lists).
+    devices: ["${LIVETV_GPU_DEVICE:-/dev/null:/dev/ff-no-gpu}"]
+    group_add: ["10001", "${LIVETV_RENDER_GID:-65534}"]
     environment:
       LIVETV_CACHE_MAX_GB: ${LIVETV_CACHE_MAX_GB:-6}
       LIVETV_SRT_PORTS: ${LIVETV_SRT_PORTS:-9000-9009}

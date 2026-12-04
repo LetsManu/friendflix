@@ -51,6 +51,10 @@ const dict: Translation<typeof de> = {
     registry_failed: 'Rejestr jest nieosiągalny. Nic nie zostało pobrane ani uruchomione. Spróbuj za chwilę.',
     tag_failed: 'Nie udało się lokalnie oznaczyć pobranego obrazu (docker image tag). Nic nie zostało uruchomione.',
     gpu_manual: 'Układ graficzny jest ustawiony w pliku Compose i nie można go tu zmienić.',
+    gpu_manual_portainer: 'W stosie Portainera NVIDIA konfigurujesz ręcznie (zob. instrukcję).',
+    gpu_compose_lines: 'Plik Compose twojego stosu Portainera nie ma jeszcze dwóch wierszy GPU: wklej raz wiersze devices i group_add z aktualnego compose.prod.yaml do jego usługi livetv, potem spróbuj ponownie.',
+    portainer: 'Portainer odrzucił żądanie. Sprawdź stos w Portainerze i ustawienia Portainera w Admin → Ustawienia → Aktualizacje.',
+    portainer_unreachable: 'Portainer jest nieosiągalny. Sprawdź PORTAINER_URL w Admin → Ustawienia → Aktualizacje.',
     updaterBusy: 'Trwa aktualizacja. Spróbuj po jej zakończeniu.',
     tooSoon: 'Zbyt wiele prób. Poczekaj kilka minut.',
     generic: 'To się nie udało.',
@@ -106,9 +110,18 @@ const dict: Translation<typeof de> = {
       nvidia: 'Telewizja na żywo używa układu graficznego (NVIDIA).',
     },
     manual: 'Ustawione w pliku Compose (<kbd>{file}</kbd>). Można to zmienić tylko tam.',
+    portainer: {
+      redeploying: 'Portainer tworzy telewizję na żywo od nowa …',
+      notApplied: 'Telewizja na żywo nie używa jeszcze układu graficznego. W Portainerze sprawdź logi stosu i czy jego plik Compose ma oba wiersze GPU dla livetv.',
+      manual: 'Ustawione ręcznie w twoim stosie Portainera. Można to zmienić tylko tam (zob. instrukcję).',
+      nvidia: 'NVIDIA konfigurujesz ręcznie w Portainerze (zob. instrukcję).',
+      addLines: 'Mając tylko webhook, FriendFlix nie może sam zmienić stosu. Portainer → Stacks → twój stos → Environment variables: dodaj te wiersze, potem „Update the stack”. Jego plik Compose musi mieć oba wiersze GPU dla livetv.',
+      removeLines: 'Mając tylko webhook, FriendFlix nie może sam zmienić stosu. Portainer → Stacks → twój stos → Environment variables: usuń obie zmienne <kbd>LIVETV_GPU_DEVICE</kbd> i <kbd>LIVETV_RENDER_GID</kbd>, potem „Update the stack”.',
+      linesLabel: 'Wiersze dla zmiennych środowiskowych stosu',
+    },
     lock: {
       noUpdater: 'Układ graficzny ustawia aktualizator. Bez niego działa to tylko przez plik Compose (zob. instrukcję).',
-      foreign: 'Ten stos jest zarządzany przez Portainera lub inne narzędzie: dodaj tam plik GPU telewizji na żywo (zob. instrukcję).',
+      foreign: 'Ten stos jest zarządzany przez Portainera lub inne narzędzie. Z Portainerem: ustaw jego API lub webhook w Admin → Ustawienia → Aktualizacje, wtedy zadziała tutaj (zob. instrukcję).',
       outdated: 'Ten aktualizator nie zna jeszcze tego przełącznika. Najpierw go zaktualizuj (Admin → Aktualizacja → „Zaktualizuj aktualizator”).',
     },
     err: {
@@ -117,6 +130,7 @@ const dict: Translation<typeof de> = {
       nvidia_missing: 'Docker nie ma NVIDIA Container Toolkit: telewizja na żywo działa bez NVIDIA, na procesorze.',
       gpu_unusable: 'Telewizja na żywo nie uruchomiła się z układem graficznym i działa teraz bez niego, na procesorze.',
       overlay_invalid: 'Wygenerowany plik układu graficznego został zmieniony i nie jest używany. Zastosuj wybór jeszcze raz.',
+      portainer: 'Nie udało się odczytać stosu w Portainerze. Sprawdź ustawienia Portainera w Admin → Ustawienia → Aktualizacje.',
     },
   },
   status: {
