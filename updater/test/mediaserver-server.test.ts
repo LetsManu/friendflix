@@ -203,6 +203,8 @@ describe('stage 2 ops', () => {
       { op: 'migrate-scan' }, { op: 'migrate-done', x: 1 }, { op: 'migrate-abort', x: 1 }, { op: 'source-start', x: 1 },
       { ...MIGRATE, extra: 1 }, { ...MIGRATE, source: 'a'.repeat(63) }, { ...MIGRATE, trickplay: 'false' }, { ...MIGRATE, serverId: 'b'.repeat(31) },
       { ...MIGRATE, serverId: 'B'.repeat(32) }, { ...MIGRATE, gpu: 'x' }, { ...MIGRATE, uid: 0 }, { ...MIGRATE, tz: '../x' },
+      // the source's user is validated like any other: never root, never the root group, numbers only
+      { ...MIGRATE, gid: 0 }, { ...MIGRATE, uid: 65536 }, { ...MIGRATE, gid: 1.5 }, { ...MIGRATE, uid: '1000' }, { ...MIGRATE, gid: null },
     ]) expect(parseMediaBody(bad), JSON.stringify(bad)).toBeNull();
   });
 

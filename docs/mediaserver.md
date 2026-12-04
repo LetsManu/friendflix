@@ -247,8 +247,8 @@ it is only read, stopped for the last part of the copy and kept.
 **What the sheet shows before you start.** *Von Jellyfin umziehen* reads your Jellyfin (read-only) and shows: which container was
 found, its media folders and that they appear **at the same container path** in Ferrofin (`/movies` stays `/movies`, `/data/tv`
 stays `/data/tv`), the size of the copy and *Trickplay mitnehmen* with its extra size (off by default), what is not taken over, the
-expected downtime and what happens to the request service and to the old Jellyfin. The downtime is an upper bound (*bis zu etwa N
-Minuten*).
+expected downtime, the user Ferrofin runs as (below) and what happens to the request service and to the old Jellyfin. The downtime
+is an upper bound (*bis zu etwa N Minuten*).
 
 **What is copied.** The database, device list, playlists, collections, libraries (`root/default`), metadata and Jellyfin's settings
 files, with the owner set to the container user; trickplay only when you ticked it. The **copy**, never your Jellyfin, gets a few
@@ -257,6 +257,13 @@ local, Ferrofin's ffmpeg path, the transcode folder below `/cache`, hardware acc
 metadata and cache paths set back to the defaults. The job log lists each adjusted setting by name, never by value. The **NFO saver
 is switched off** on the copy (the media are read-only). **Plugins are not taken over**: Ferrofin does not run them; the sheet lists
 their names.
+
+**The user.** Ferrofin runs as the same user and group as your Jellyfin, so it reads your media exactly as Jellyfin did: the uid and gid
+of the official image's `user:` (for example `user: "1000:1001"` → *Läuft als Benutzer 1000:1001 wie dein Jellyfin*), or
+linuxserver's `PUID` and `PGID`. Only numbers count. A Jellyfin that ran as root (the official image without `user:`), with root's
+group, with a user name or with only a uid (Docker then picks the group from the image) is moved as the managed server's recorded
+user, else `1000:1000`: Ferrofin never runs as root. The sheet says so; if Ferrofin then lacks permissions, set the matching group
+under *Benutzer* afterwards (the uid stays: the copied data belong to it, `uid_mismatch`).
 
 **How it runs.** One confirmation, then a job with a step list (the step a failed move stopped in is marked):
 
@@ -268,7 +275,14 @@ their names.
    first.
 4. *Create and start Ferrofin* with the copied data and your media folders read-only at their old paths, *wait until it is ready*
    and until it has taken over the data (`adopt_failed` otherwise).
-5. *Check users and titles:* with the copied API key every linked user must resolve on Ferrofin, and so must at least 98 % of up to
+5. *Check users, titles and age ratings:* from a Jellyfin below 12.2 (or of unknown version), Ferrofin's adoption leaves every episode
+   and season without a rating of its own without its series' age rating (Ferrofin issue 827): kids profiles would no longer see the
+   episodes of allowed shows, a profile with an age limit would see those of shows above it. FriendFlix finds the series concerned
+   with the copied API key and has Ferrofin read each one in again (as *Neu einlesen*, *Nach neuen und geänderten Dateien suchen*),
+   at most 20 at a time, until none is left; a large library can take a while, and nobody can play meanwhile. A series still
+   affected after three refreshes 20 minutes apart (or whose refresh Ferrofin refuses three times in a row) fails the move
+   (`ratings_unrepaired`). Left as they are: episodes of a series without a rating (they have none to inherit) and ratings that
+   Ferrofin does not know. Then, with the copied API key every linked user must resolve on Ferrofin, and so must at least 98 % of up to
    200 titles FriendFlix references (`ids_mismatch` otherwise; a few deleted titles may be missing). A linked user your Jellyfin
    itself no longer knew when you started the move (deleted there; FriendFlix asks your Jellyfin before anything is stopped) cannot
    be on the copy either: it is not counted but reported. The result and the card say how many profiles cannot play until you link
@@ -322,6 +336,7 @@ and *Entfernen* is offered again. Until then every switch to an address and *Ent
 | `no_space` | Free space on the Docker data root is less than the copy plus a fifth. Free some or leave out trickplay. |
 | `adopt_failed` | Ferrofin did not take over the copy. Your Jellyfin runs again; look at *Protokoll*. |
 | `ids_mismatch` | Fewer than 98 % of the sampled titles (or a linked user) resolve on Ferrofin. Your Jellyfin runs again; make sure its libraries are scanned, then retry. Links that were already dead in your Jellyfin (its user deleted there before the move) are not counted; they are reported. |
+| `ratings_unrepaired` | Ferrofin kept episodes and seasons of a series without its age rating after three refreshes, or refused the refresh. Your Jellyfin runs again; look at *Protokoll*, then retry. |
 | `move_aborted` | You cancelled, or the job stopped. Your Jellyfin runs again. |
 | `jellyfin_unreachable` | Move: your Jellyfin did not answer the look-up of the linked users with the saved address and key; nothing was started. Way back: the old Jellyfin does not answer with the saved address and key. FriendFlix stays on Ferrofin. |
 | `use_way_back` | A moved server whose old Jellyfin container is there leaves only through *Zurück zu Jellyfin*. |

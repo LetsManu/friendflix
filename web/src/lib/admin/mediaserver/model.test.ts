@@ -13,7 +13,7 @@ import tr_ from '#lib/i18n/locales/tr/index';
 import type { MediaManaged, MediaStatus, MediaView, MoveCandidate, MoveScan, MoveState, MoveView } from './api';
 import {
   ACTION_ORDER, DEFAULT_MANAGED, MOVE_STEPS, TRIAL_KINDS, actionsFor, autoCandidate, backActive, choiceDisabled, codeLogHint, countdown, currentChoice, deadLinksText, folderRowsError, idError,
-  initialRows, defaultName, keptLibraries, kindName, livetvOffer, mediaErrorText, migratedFolders, migratedOverlap, wholeBaseMigrated, moveAbortable, moveActive, moveFollow, moveResult, moveSteps, moveSummary, saveErrorText,
+  initialRows, defaultName, keptLibraries, kindName, livetvOffer, mediaErrorText, migratedFolders, migratedOverlap, wholeBaseMigrated, moveAbortable, moveActive, moveFollow, moveResult, moveSteps, moveSummary, moveUserLine, saveErrorText,
   nameTakenRow, passphraseError, pinState, reasonText, scanFresh, setupSteps, sourceLine, statusStarting, versionCmp, backupPremove, moveCopyRemovable, restorable, wayBackOnly,
 } from './model';
 
@@ -432,6 +432,18 @@ describe('the move from Jellyfin', () => {
     expect(moveSummary(scan(), true)).toMatchObject({ bytes: 50e9, downtimeMin: 17 });
     // the whole base as one folder
     expect(moveSummary(scan({ folders: [{ rel: '', target: '/media', migrated: true }], plugins: [] }), false)).toMatchObject({ folders: ['/media'], plugins: [] });
+  });
+
+  it('moveUserLine: the source\'s own user, or the fallback with the hint; nothing from an older backend', async () => {
+    expect(moveUserLine({ uid: 1000, gid: 1001, fromSource: true })).toBe('Läuft als Benutzer 1000:1001 wie dein Jellyfin');
+    const fallback = moveUserLine({ uid: 1000, gid: 1000, fromSource: false })!;
+    expect(fallback).toContain('1000:1000');
+    expect(fallback).toContain('root');
+    expect(fallback).toContain('„Benutzer“');
+    expect(moveUserLine(null)).toBeNull();
+    expect(moveUserLine(undefined)).toBeNull();
+    await setLocale('en');
+    expect(moveUserLine({ uid: 568, gid: 568, fromSource: true })).toBe('Runs as user 568:568, like your Jellyfin');
   });
 
   it('moveSummary: the downtime is at least one minute (50 MB/s), whole minutes up', () => {

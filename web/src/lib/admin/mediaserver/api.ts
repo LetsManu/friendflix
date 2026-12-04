@@ -53,10 +53,13 @@ export interface MediaStatus {
 /** a Jellyfin container on the updater's engine; `matches`: its server id is the one FriendFlix uses (null: not scanned) */
 export interface MoveCandidate { id: string; name: string; image: string; state: string; matches: boolean | null }
 /** the chosen candidate scanned: its media folders as Ferrofin will see them, the copy's size (without trickplay), the plugins left behind */
+/** `user`: the uid and gid the source runs as, null when it runs as root or names its user (absent from an older backend) */
 export interface MoveScan {
   source: { id: string; name: string; image: string; version: string | null }; folders: MediaFolder[]; layout: 'official' | 'linuxserver';
-  bytes: number; trickplayBytes: number; plugins: string[]; nfo: boolean;
+  bytes: number; trickplayBytes: number; plugins: string[]; nfo: boolean; user?: { uid: number; gid: number } | null;
 }
+/** the user the move runs as: the source's own (`fromSource`), else the recorded one or 1000:1000 (backend routes/adminMediaserver.ts moveUser) */
+export interface MoveUser { uid: number; gid: number; fromSource: boolean }
 /** the background scan of one candidate (backend mediaserver/move.ts MoveScanRecord); a refusal names its code and container paths */
 export interface MoveScanRecord {
   source: string; state: 'running' | 'done' | 'failed'; result?: MoveScan; error?: string; outside?: string[]; refused?: string[]; nested?: string[]; at: string;
@@ -81,6 +84,8 @@ export interface MigratedFrom { name: string; version: string | null; at: string
 export interface MoveView {
   offered: boolean; reason: OfferReason | null; scan: MoveScanRecord | null; state: MoveState | null;
   migratedFrom: MigratedFrom | null; sourceState: string | null; requestsWarning: boolean;
+  /** the user the move of the scanned source runs as; null without a done scan (absent from an older backend) */
+  user?: MoveUser | null;
   /** a request service is set up (the move points it over; absent from an older backend) */
   requests?: boolean;
 }

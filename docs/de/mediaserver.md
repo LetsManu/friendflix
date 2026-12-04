@@ -266,8 +266,8 @@ der Kopie gestoppt und aufbewahrt.
 **Was das Blatt vor dem Start zeigt.** *Von Jellyfin umziehen* liest dein Jellyfin (nur lesend) und zeigt: welcher Container
 gefunden wurde, seine Medienordner und dass sie in Ferrofin **unter demselben Container-Pfad** erscheinen (`/movies` bleibt
 `/movies`, `/data/tv` bleibt `/data/tv`), die Größe der Kopie und *Trickplay mitnehmen* mit der zusätzlichen Größe (standardmäßig
-aus), was nicht übernommen wird, die erwartete Ausfallzeit und was mit dem Wunsch-Dienst und dem alten Jellyfin geschieht. Die
-Ausfallzeit ist eine Obergrenze (*bis zu etwa N Minuten*).
+aus), was nicht übernommen wird, die erwartete Ausfallzeit, unter welchem Benutzer Ferrofin läuft (unten) und was mit dem
+Wunsch-Dienst und dem alten Jellyfin geschieht. Die Ausfallzeit ist eine Obergrenze (*bis zu etwa N Minuten*).
 
 **Was kopiert wird.** Die Datenbank, die Geräteliste, Playlists, Sammlungen, die Bibliotheken (`root/default`), die Metadaten und
 Jellyfins Einstellungsdateien, mit dem Container-Benutzer als Besitzer; Trickplay nur, wenn du es angehakt hast. Die **Kopie**, nie
@@ -277,6 +277,14 @@ Hardwarebeschleunigung aus der GPU-Erkennung, und eigene Pfade für Metadaten un
 Auftragsprotokoll nennt jede angepasste Einstellung beim Namen, nie mit dem Wert. Der **NFO-Speicher wird** auf der Kopie
 **abgeschaltet** (die Medien sind schreibgeschützt). **Plugins werden nicht übernommen**: Ferrofin führt sie nicht aus; das Blatt
 listet ihre Namen.
+
+**Der Benutzer.** Ferrofin läuft unter demselben Benutzer und derselben Gruppe wie dein Jellyfin und liest deine Medien damit genau
+wie Jellyfin: uid und gid aus `user:` des offiziellen Images (etwa `user: "1000:1001"` → *Läuft als Benutzer 1000:1001 wie dein
+Jellyfin*) oder `PUID` und `PGID` beim linuxserver-Image. Es zählen nur Zahlen. Ein Jellyfin, das als root lief (das offizielle Image
+ohne `user:`), mit der Gruppe von root, mit einem Benutzernamen oder nur mit einer uid (Docker nimmt die Gruppe dann aus dem Image),
+zieht unter dem gespeicherten Benutzer des verwalteten Servers um, sonst unter `1000:1000`: Ferrofin läuft nie als root. Das Blatt
+sagt das; fehlen Ferrofin danach Rechte, stell unter *Benutzer* die passende Gruppe ein (die uid bleibt: Ihr gehören die kopierten
+Daten, `uid_mismatch`).
 
 **Wie es abläuft.** Eine Bestätigung, dann ein Auftrag mit Schrittliste (der Schritt, in dem ein gescheiterter Umzug stehen blieb,
 ist markiert):
@@ -289,7 +297,15 @@ ist markiert):
    (bei einem wiederholten Umzug) wird vorher als Sicherung gesichert.
 4. *Ferrofin anlegen und starten* mit den kopierten Daten und deinen Medienordnern schreibgeschützt unter ihren alten Pfaden,
    *warten, bis es bereit ist*, und bis es die Daten übernommen hat (sonst `adopt_failed`).
-5. *Benutzer und Titel prüfen:* Mit dem kopierten API-Schlüssel muss jeder verknüpfte Benutzer auf Ferrofin auflösen, ebenso
+5. *Benutzer, Titel und Altersfreigaben prüfen:* Bei einem Jellyfin unter 12.2 (oder unbekannter Version) lässt die Übernahme durch
+   Ferrofin jede Folge und Staffel ohne eigene Freigabe ohne die Altersfreigabe ihrer Serie (Ferrofin-Issue 827): Kinderprofile
+   sähen die Folgen erlaubter Serien nicht mehr, ein Profil mit Altersgrenze sähe die von Serien darüber. FriendFlix findet die
+   betroffenen Serien mit dem kopierten API-Schlüssel und lässt Ferrofin jede neu einlesen (wie *Neu einlesen*, *Nach neuen und
+   geänderten Dateien suchen*), höchstens 20 auf einmal, bis keine mehr übrig ist; bei einer großen Bibliothek kann das dauern, und
+   so lange kann niemand abspielen. Eine Serie, die nach drei Durchgängen im Abstand von 20 Minuten noch betroffen ist (oder deren
+   Neueinlesen Ferrofin dreimal hintereinander ablehnt), lässt den Umzug scheitern (`ratings_unrepaired`). So bleiben: Folgen einer
+   Serie ohne Freigabe (sie haben keine zu erben) und Freigaben, die Ferrofin nicht kennt. Danach muss mit dem kopierten
+   API-Schlüssel jeder verknüpfte Benutzer auf Ferrofin auflösen, ebenso
    mindestens 98 % von bis zu 200 Titeln, auf die FriendFlix verweist (sonst `ids_mismatch`; ein paar gelöschte Titel dürfen
    fehlen). Ein verknüpfter Benutzer, den schon dein Jellyfin beim Start des Umzugs nicht mehr kannte (dort gelöscht; FriendFlix
    fragt dein Jellyfin, bevor irgendetwas gestoppt wird), kann auch auf der Kopie nicht sein: Er zählt nicht mit, sondern wird
@@ -349,6 +365,7 @@ Adresse und *Entfernen* mit `use_way_back` abgelehnt.
 | `no_space` | Der freie Platz im Docker-Datenverzeichnis ist kleiner als die Kopie plus ein Fünftel. Schaffe Platz oder lass Trickplay weg. |
 | `adopt_failed` | Ferrofin hat die Kopie nicht übernommen. Dein Jellyfin läuft wieder; sieh ins *Protokoll*. |
 | `ids_mismatch` | Weniger als 98 % der geprüften Titel (oder ein verknüpfter Benutzer) lösen auf Ferrofin auf. Dein Jellyfin läuft wieder; stelle sicher, dass seine Bibliotheken gescannt sind, und versuche es erneut. Verknüpfungen, die schon in deinem Jellyfin tot waren (ihr Benutzer dort vor dem Umzug gelöscht), zählen nicht mit; sie werden gemeldet. |
+| `ratings_unrepaired` | Ferrofin hat Folgen und Staffeln einer Serie nach drei Durchgängen noch ohne deren Altersfreigabe gelassen oder das Neueinlesen abgelehnt. Dein Jellyfin läuft wieder; sieh ins *Protokoll* und versuche es erneut. |
 | `move_aborted` | Du hast abgebrochen, oder der Auftrag ist gestoppt. Dein Jellyfin läuft wieder. |
 | `jellyfin_unreachable` | Umzug: Dein Jellyfin hat die Abfrage der verknüpften Benutzer mit der gespeicherten Adresse und dem Schlüssel nicht beantwortet; nichts wurde gestartet. Rückweg: Das alte Jellyfin antwortet nicht mit der gespeicherten Adresse und dem Schlüssel. FriendFlix bleibt auf Ferrofin. |
 | `use_way_back` | Ein umgezogener Server, dessen alter Jellyfin-Container da ist, geht nur mit *Zurück zu Jellyfin* zurück. |

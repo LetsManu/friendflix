@@ -135,6 +135,19 @@ describe('the move', () => {
     expect(w.helperCalls.filter((c) => c.verb === 'migrate-copy').map((c) => [c.args[3], c.user])).toEqual([['1500', '1500:1500'], ['1500', '1500:1500']]);
   });
 
+  it('the move runs as the source\'s own user (1000:1001): every helper, the copy\'s uid argument and the new server', async () => {
+    const w = setup();
+    const op = { ...w.op, uid: 1000, gid: 1001 };
+    w.cfg.answer = ((orig) => (c: HelperCall) => (c.verb === 'check' && c.args[0] === 'data' && w.data.owner === null ? { owner: null, adopted: false, free: w.data.free } : orig(c)))(w.cfg.answer);
+    expect(await w.run(op)).toMatchObject({ state: 'succeeded' });
+    const own = w.helperCalls.filter((c) => ['migrate-scan', 'migrate-copy'].includes(c.verb) || (c.verb === 'check' && c.args[0] === 'data'));
+    expect(own.length).toBeGreaterThan(3);
+    expect(new Set(own.map((c) => c.user))).toEqual(new Set(['1000:1001']));
+    expect(w.helperCalls.filter((c) => c.verb === 'migrate-copy').map((c) => c.args[3])).toEqual(['1000', '1000']);
+    expect(w.find(N.container)!.body).toMatchObject({ User: '1000:1001' });
+    expect(w.media().desired).toMatchObject({ uid: 1000, gid: 1001 });
+  });
+
   it('trickplay adds its size to the space check and its flag to both passes', async () => {
     const w = setup();
     // 5 MB + 1 MB trickplay, × 1.2 = 7.2 MB

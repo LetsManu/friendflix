@@ -46,6 +46,17 @@ export const BACK_STEPS: readonly BackStep[] = ['starting', 'switched', 'stopped
  * still uses the old server, so the row keeps its id until the switch takes `to` (and `name`) over, and only while it still holds `from`.
  */
 export interface Relink { table: 'users' | 'profiles'; row: string; from: string; to: string; name: string }
+/** a series (or film) the rating repair refreshed (mediaserver/ratings.ts): how often, when last, whether it must clear, refusals in a row */
+export interface RatingSent { id: string; n: number; at: string; must: boolean; err?: number }
+/**
+ * the rating repair as far as it got: the refreshes sent, `done` none left, `stalls` ticks in a row the server did not answer; `from`
+ * where a pass over several ticks goes on (`found`: it found something to do so far, `seen` the series and films it found), `quiet`
+ * passes over several ticks in a row that found nothing to do
+ */
+export interface RatingsState { sent: RatingSent[]; done?: true; stalls?: number; from?: number; found?: true; seen?: string[]; quiet?: number }
+/** the refreshes the record keeps at most (MAX_OUTSTANDING in flight, the given-up ones until a pass no longer finds them) */
+export const MAX_RATINGS_SENT = 2_000;
+const ITEM_RE = /^[0-9a-f]{32}$/;
 /**
  * a move as the backend follows it: its phase, the code it failed with, the updater job of its copy, when it started, and whether the
  * request service could not be pointed at the new server (Admin and the Systemcheck show the manual step). `errorMeta`: the numbers of
@@ -66,6 +77,8 @@ export interface MoveRecord {
   repeat?: true; relinks?: Relink[]; policyPending?: string[]; deadLinks?: string[]; back?: BackStep; backError?: string; requestsBack?: true;
   /** a failed move: the phase it failed in (the copy's own step is the updater job's; Admin marks the phase's row) */
   failedIn?: MovePhase;
+  /** `verify`'s age rating repair as far as it got (mediaserver/ratings.ts: the refreshes sent, `done` none left) */
+  ratings?: RatingsState;
 }
 /** the request service's Jellyfin connection before the move (the way back restores it); its API key is not part of it */
 export interface RequestsPrev { hostname: string; port: number; useSsl: boolean; urlBase: string }
@@ -142,6 +155,22 @@ function relinks(raw: unknown): Relink[] {
     return table && row && from && to && name ? [{ table, row, from, to, name }] : [];
   });
 }
+/** the stored rating repair, field by field (at most MAX_RATINGS_SENT refreshes, each a server item id); null when it is none */
+function ratingsOf(raw: unknown): RatingsState | null {
+  const o = objOf(raw);
+  if (!o || !Array.isArray(o.sent)) return null;
+  const sent = o.sent.slice(0, MAX_RATINGS_SENT).flatMap((x): RatingSent[] => {
+    const r = objOf(x);
+    const id = re(r?.id, ITEM_RE), at = re(r?.at, ISO_RE), n = count(r?.n), err = count(r?.err);
+    return r && id && at && n !== null && typeof r.must === 'boolean' ? [{ id, n, at, must: r.must, ...(err ? { err } : {}) }] : [];
+  });
+  const stalls = count(o.stalls), from = count(o.from), quiet = count(o.quiet);
+  const seen = Array.isArray(o.seen) ? o.seen.slice(0, MAX_RATINGS_SENT).filter((x): x is string => typeof x === 'string' && ITEM_RE.test(x)) : [];
+  return {
+    sent, ...(o.done === true ? { done: true as const } : {}), ...(stalls ? { stalls } : {}), ...(from ? { from } : {}),
+    ...(from && o.found === true ? { found: true as const } : {}), ...(from && seen.length ? { seen } : {}), ...(quiet ? { quiet } : {}),
+  };
+}
 function moveRecord(raw: unknown): MoveRecord | null {
   const o = objOf(raw);
   const phase = MOVE_PHASES.find((p) => p === o?.phase), startedAt = re(o?.startedAt, ISO_RE);
@@ -152,13 +181,14 @@ function moveRecord(raw: unknown): MoveRecord | null {
   const dead = deadLinkIds(o.deadLinks);
   const back = BACK_STEPS.find((b) => b === o.back), backError = re(o.backError, CODE_RE);
   const failedIn = phase === 'failed' ? MOVE_PHASES.find((p) => p === o.failedIn && p !== 'done' && p !== 'failed') : undefined;
+  const ratings = ratingsOf(o.ratings);
   return {
     phase, error: re(o.error, CODE_RE), jobId: re(o.jobId, JOB_ID_RE), startedAt, requestsWarning: o.requestsWarning === true,
     ...(errorMeta ? { errorMeta } : {}), ...(o.abortPending === true ? { abortPending: true as const } : {}), ...(tries ? { tries } : {}),
     ...(rounds ? { rounds } : {}), ...(nfoLeft !== null ? { nfoLeft } : {}), ...(o.repeat === true ? { repeat: true as const } : {}),
     ...(links.length ? { relinks: links } : {}), ...(policy.length ? { policyPending: policy } : {}), ...(dead.length ? { deadLinks: dead } : {}),
     ...(back ? { back } : {}), ...(back && backError ? { backError } : {}), ...(back && o.requestsBack === true ? { requestsBack: true as const } : {}),
-    ...(failedIn ? { failedIn } : {}),
+    ...(failedIn ? { failedIn } : {}), ...(ratings ? { ratings } : {}),
   };
 }
 /** a request service connection as it can be stored and restored (an empty host, a path in it, a port out of range: null) */

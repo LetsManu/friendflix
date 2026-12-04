@@ -15,6 +15,7 @@ import { writeRows } from '../settings/repo.js';
 import { updaterView, type TickLog, type UpdaterStatus } from '../updater.js';
 import { applyRole } from '../users.js';
 import { encodingHw, MEDIA_ERRORS, mediaOp, mediaScan, startMediaJob, type MediaError, type MoveScan } from './client.js';
+import { RatingsFailed, ratingsNeeded, REPAIR_TICK_WORST_S, repairTick, type RatingsState } from './ratings.js';
 import { MANAGED_URL, NFO_PER_CALL, nfoSaversOff, setEncoding, TIMEOUT_MS as SERVER_CALL_MS } from './serverApi.js';
 import {
   externalKey, MAX_DEAD_LINKS, readManaged, requestsPrev, writeManaged, type BackStep, type IdCheck, type MediaManaged, type MoveRecord, type MovePhase, type MoveWarning,
@@ -148,8 +149,8 @@ const UPDATER_OP_S = 30;
 const SERVER_CALL_S = SERVER_CALL_MS / 1000;
 const DB_MARGIN_S = 20;
 const NFO_WORST_S = SERVER_CALL_S * (1 + NFO_PER_CALL) + UPDATER_OP_S + 2 * SERVER_CALL_S;
-/** a repeated move's `verify` repairs the users on the copy first */
-const VERIFY_WORST_S = REPAIR_WORST_S + VERIFY_DEADLINE_MS / 1000;
+/** `verify` repairs the age ratings first (a tick of it; once none are left the same tick goes on), a repeated move's users next */
+const VERIFY_WORST_S = REPAIR_TICK_WORST_S + REPAIR_WORST_S + VERIFY_DEADLINE_MS / 1000;
 const SWITCH_WORST_S = UPDATER_OP_S + STATUS_READ_S;
 /**
  * a way back the tick finishes: the request service pointed back, the managed server's stop (a status read, the op, the wait for its
@@ -536,8 +537,18 @@ async function nfo({ ctx, rec, status }: Phase): Promise<Next> {
   return 'verify';
 }
 
+/** the rating repair as far as it got, kept in the record while the move is in `verify` */
+async function saveRatings(ctx: Pick<Ctx, 'db'>, ratings: RatingsState): Promise<void> {
+  const r = await ctx.db.query("update media_managed set move = jsonb_set(move, '{ratings}', $1::jsonb), updated_at = now() where id = 1 and move->>'phase' = 'verify'",
+    [JSON.stringify(ratings)]);
+  if (r.rowCount !== 1) throw new MoveFailed('unexpected');
+}
+
 /**
- * `verify` (spec "The move" 8): linked users and the item sample resolve on the new server; `ids_mismatch` with the numbers otherwise.
+ * `verify` (spec "The move" 8): first, from a Jellyfin below 12.2 (or of unknown version), the age ratings Ferrofin's adoption cleared
+ * are repaired (mediaserver/ratings.ts: the series concerned refreshed, a tick at a time, the progress in MoveRecord.ratings); the phase
+ * waits until none are left (`ratings_unrepaired` when they cannot be). Then linked users and the item sample resolve on the new
+ * server; `ids_mismatch` with the numbers otherwise.
  * The dead links recorded at the move's start (MoveRecord.deadLinks) are reported, not checked; nothing here repairs them.
  * A repeated move (after a way back) first repairs the users on the copy (repairOn `pending`: the users made on Jellyfin since the way
  * back, every password set again); what it created is kept in the record and checked in place of the row's id, and only the switch
@@ -546,6 +557,18 @@ async function nfo({ ctx, rec, status }: Phase): Promise<Next> {
 async function verify({ ctx, rec, status }: Phase): Promise<Next> {
   if (stillReady(status) === 'waiting') return 'waiting';
   const key = currentKey(ctx);
+  if (!rec.ratings?.done && ratingsNeeded(status!.mediaserver!.move!.source.version)) {
+    // the refresh as *Neu einlesen* sends it (mode `scan`), with the copied key
+    const jf = new JellyfinService(new JellyfinClient(MANAGED_URL, key, ctx.fetchImpl), ctx.kv, ctx.encKey);
+    let ratings: RatingsState;
+    try {
+      ratings = await repairTick(ctx.fetchImpl, MANAGED_URL, key, rec.ratings, (id) => jf.refreshItem(id, 'scan'));
+    } catch (e) {
+      throw e instanceof RatingsFailed ? new MoveFailed(e.code) : e;
+    }
+    await saveRatings(ctx, ratings);
+    if (!ratings.done) return 'waiting';
+  }
   let relinks = rec.relinks ?? [];
   if (rec.repeat) {
     relinks = (await repairOn(ctx, targetOf(ctx, MANAGED_URL, key), 'pending', relinks, Date.now() + REPAIR_DEADLINE_MS)).relinks;

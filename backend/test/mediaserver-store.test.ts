@@ -97,6 +97,30 @@ describe('media_managed', () => {
     expect((await readManaged(env.pool)).move!.deadLinks).toEqual(many.slice(0, 1000));
   });
 
+  it('a move\'s rating repair: each refresh field by field, bounded; anything else reads as absent', async () => {
+    const move = { phase: 'verify' as const, error: null, jobId: '0123456789abcdef', startedAt: '2026-11-24T09:00:00.000Z', requestsWarning: false };
+    await writeManaged(env.ctx, { move });
+    const ok = { id: 'a'.repeat(32), n: 2, at: '2026-11-24T09:30:00.000Z', must: true };
+    await env.pool.query('update media_managed set move = move || $1::jsonb', [JSON.stringify({ ratings: {
+      sent: [ok, { ...ok, id: 'b'.repeat(32), must: false, err: 2 }, { ...ok, id: 'A'.repeat(32) }, { ...ok, id: 'c'.repeat(32), n: -1 }, { ...ok, id: 'd'.repeat(32), at: 'soon' },
+        { ...ok, id: 'e'.repeat(32), must: 'yes' }, 'x', null], done: true, stalls: 3, extra: 1,
+    } })]);
+    expect((await readManaged(env.pool)).move!.ratings).toEqual({ sent: [ok, { ...ok, id: 'b'.repeat(32), must: false, err: 2 }], done: true, stalls: 3 });
+    for (const raw of ['"x"', '{}', '{"sent": 1}', '[]']) {
+      await env.pool.query(`update media_managed set move = move || jsonb_build_object('ratings', $1::jsonb)`, [raw]);
+      expect((await readManaged(env.pool)).move, raw).toEqual(move);
+    }
+    const many = Array.from({ length: 2005 }, (_, i) => ({ ...ok, id: i.toString(16).padStart(32, '0') }));
+    await env.pool.query('update media_managed set move = move || $1::jsonb', [JSON.stringify({ ratings: { sent: many, done: 'yes' } })]);
+    expect((await readManaged(env.pool)).move!.ratings).toEqual({ sent: many.slice(0, 2000) });
+    // a pass over several ticks: where it goes on, what it found; without `from` neither is kept
+    const pass = { sent: [], from: 3000, found: true, seen: ['c'.repeat(32), 'x', 'C'.repeat(32)], quiet: 1 };
+    await env.pool.query('update media_managed set move = move || $1::jsonb', [JSON.stringify({ ratings: pass })]);
+    expect((await readManaged(env.pool)).move!.ratings).toEqual({ sent: [], from: 3000, found: true, seen: ['c'.repeat(32)], quiet: 1 });
+    await env.pool.query('update media_managed set move = move || $1::jsonb', [JSON.stringify({ ratings: { ...pass, from: 0 } })]);
+    expect((await readManaged(env.pool)).move!.ratings).toEqual({ sent: [], quiet: 1 });
+  });
+
   it('round-trip with encrypted secrets', async () => {
     const pw = 'A'.repeat(43);
     const ek = 'k' + 'ey-' + 'x'.repeat(20);

@@ -7,7 +7,7 @@
    * source (the one FriendFlix uses chosen, another server's disabled); the chosen one's sized scan, which runs in the background
    * (the card polls the view while `move.scan` runs); a refusal with its container paths (`source_outside_base`: *Basisordner
    * ändern* opens the base folder's form in place); the summary of the spec's sketch (folders, copy with the trickplay switch, the
-   * plugins left behind, the downtime as an upper bound, the request service when one is set up, the old Jellyfin, the way back) and *Umziehen* (re-authentication through
+   * plugins left behind, the downtime as an upper bound, the user it runs as (the source's own, or the fallback with a hint), the request service when one is set up, the old Jellyfin, the way back) and *Umziehen* (re-authentication through
    * the card's `call`); then the step list (model.ts moveSteps) with *Umzug abbrechen* until the switch, and the outcome line.
    * Closing the sheet never stops a move: the card shows it and opens the sheet again (`follow`). The panel has one height for every
    * stage (its middle scrolls): the scan line, the summary and the steps take the same room, the buttons never move.
@@ -15,7 +15,7 @@
   import { createEventDispatcher } from 'svelte';
   import { ApiError, apiCode } from '#lib/api';
   import Icon from '#lib/Icon.svelte';
-  import { fmtList, t, tr } from '#lib/i18n';
+  import { fmtList, locale, t, tr } from '#lib/i18n';
   import Button from '#lib/ui/Button.svelte';
   import ModalShell from '#lib/ui/ModalShell.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
@@ -24,7 +24,7 @@
   import type { UpdaterJob } from '../updater';
   import type { MediaApi, MediaView, MoveCandidate, MoveScanRecord } from './api';
   import BaseFolder from './BaseFolder.svelte';
-  import { autoCandidate, candidateSelectable, mediaErrorText, moveAbortable, moveActive, moveResult, moveSteps, moveSummary, scanFresh } from './model';
+  import { autoCandidate, candidateSelectable, mediaErrorText, moveAbortable, moveActive, moveResult, moveSteps, moveSummary, moveUserLine, scanFresh } from './model';
 
   export let api: MediaApi;
   export let call: <T>(fn: () => Promise<T>) => Promise<T>;
@@ -145,6 +145,8 @@
   }
 
   $: summary = stage === 'summary' && scanRec?.result ? moveSummary(scanRec.result, trickplay) : null;
+  // the user the move runs as: the source's own, or the fallback with its hint (follows a language change)
+  $: userLine = $locale && summary ? moveUserLine(view.move?.user) : null;
   $: tpBytes = scanRec?.result?.trickplayBytes ?? 0;
   $: quote = (n: string) => $t('mediaserver.move.quoted', { name: n });
   $: rows = moveSteps(view);
@@ -198,6 +200,7 @@
             </dd></div>
             <div><dt>{$t('mediaserver.move.row.skipped')}</dt><dd>{summary.plugins.length ? $t('mediaserver.move.plugins', { list: fmtList(summary.plugins.map(quote)) }) : $t('mediaserver.move.noPlugins')}</dd></div>
             <div><dt>{$t('mediaserver.move.row.downtime')}</dt><dd>{$t('mediaserver.move.downtime', { n: summary.downtimeMin })}</dd></div>
+            {#if userLine}<div data-testid="move-user"><dt>{$t('mediaserver.move.row.user')}</dt><dd>{userLine}</dd></div>{/if}
             {#if view.move?.requests}<div><dt>{$t('mediaserver.move.row.requests')}</dt><dd>{$t('mediaserver.move.requests')}</dd></div>{/if}
             <div><dt>{$t('mediaserver.move.row.old')}</dt><dd>{$t('mediaserver.move.old')}</dd></div>
             <div><dt>{$t('mediaserver.move.row.back')}</dt><dd>{$t('mediaserver.move.back')}</dd></div>

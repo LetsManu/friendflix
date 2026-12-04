@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { MediaService, SCAN_HELPER_MS, SYNC_HELPER_MS } from '../src/mediaserver/service.js';
 import { JELLYFIN_REPOS, SourceError, classifyMounts, findCandidates, rematch, scanSource, type SourceDeps } from '../src/mediaserver/source.js';
 import type { RecordedSource } from '../src/mediaserver/types.js';
-import { BASE, JSPEC, T0, jellyPin, world, type InspectMount } from './media-world.js';
+import { BASE, JSPEC, T0, jellyPin, scanAnswer, world, type InspectMount } from './media-world.js';
 
 /** FriendFlix's Jellyfin (its /System/Info/Public Id) and another server */
 const OURS = '4f1c2a9b8e7d6c5b4a39281706f5e4d3';
@@ -138,6 +138,8 @@ describe('reading the source', () => {
       // a container path that merely contains "transcode" is media; only a transcode(s) component is skipped
       folders: [{ rel: 'Filme', target: '/movies', migrated: true }, { rel: 'Serien/HD', target: '/data/tv', migrated: true }, { rel: 'Umkodiert', target: '/data/transcoded', migrated: true }],
       layout: 'official', bytes: 5_000_000, trickplayBytes: 1_000_000, plugins: ['Open Subtitles'], nfo: false,
+      // the official image without `user:` runs as root: no user to take over
+      user: null,
     });
 
     // the whole base at one path; the version from the tag when the image has no version label
@@ -151,10 +153,46 @@ describe('reading the source', () => {
     const a = await scan(s, c.id);
     expect(a).toEqual({
       candidates: expect.any(Array) as unknown,
-      scan: { source: { id: c.id, name: 'jellyfin', image: 'jellyfin/jellyfin:latest', version: '10.10.3' }, folders: r.folders, layout: 'official', bytes: 5_000_000, trickplayBytes: 1_000_000, plugins: ['Open Subtitles'], nfo: false },
+      scan: { source: { id: c.id, name: 'jellyfin', image: 'jellyfin/jellyfin:latest', version: '10.10.3' }, folders: r.folders, layout: 'official', bytes: 5_000_000, trickplayBytes: 1_000_000, plugins: ['Open Subtitles'], nfo: false, user: null },
     });
     expect(JSON.stringify(a)).not.toContain(CONF);
     expect(JSON.stringify(a)).not.toContain(OURS);
+  });
+
+  it('the user the source runs as: the official image\'s numeric User, linuxserver\'s PUID/PGID; root, names and unknown are null', async () => {
+    const s = setup();
+    const { w } = s;
+    let n = 0;
+    const source = (o: { image?: string; user?: string; env?: string[] }) => {
+      const conf = `/srv/jf${n++}/config`;
+      w.cfg.servers.set(conf, OURS);
+      return w.foreign({ name: `jf${n}`, image: o.image ?? 'jellyfin/jellyfin:10.11.3', mounts: [config(conf), bind(`${BASE}/Filme`, '/movies')], user: o.user, env: o.env });
+    };
+    const userOf = async (o: Parameters<typeof source>[0]) => (await scanSource(await s.deps(), source(o).id, OURS)).user;
+
+    // the official image: Config.User as `uid:gid` (compose `user: "1000:1001"`)
+    expect(await userOf({ user: '1000:1001' })).toEqual({ uid: 1000, gid: 1001 });
+    expect(await userOf({ user: '568:568', env: ['PUID=1000', 'PGID=1000'] })).toEqual({ uid: 568, gid: 568 });
+    // root, a root group, a bare uid (Docker runs it with gid 0 unless the image names it), names, nonsense: not taken over
+    for (const user of ['', '0', '0:0', '1000:0', '0:1000', '1000', 'jellyfin', 'jellyfin:media', '1000:media', 'media:1000', '1000:1001:5', ' 1000:1001', '01000:1001', '70000:1000', '1000:-1', '1e3:1000']) {
+      expect(await userOf({ user }), user).toBeNull();
+    }
+    expect(await userOf({})).toBeNull();
+
+    // the linuxserver image (its layout): PUID/PGID from the environment; Config.User wins when it is set (the image's non-root mode)
+    w.cfg.answer = (c) => (c.verb === 'migrate-scan' ? { ...scanAnswer(OURS), layout: 'linuxserver' } : { error: 'invalid_body' });
+    const ls = 'lscr.io/linuxserver/jellyfin:10.11.3';
+    expect(await userOf({ image: ls, env: ['TZ=Europe/Vienna', 'PUID=1000', 'PGID=1001'] })).toEqual({ uid: 1000, gid: 1001 });
+    expect(await userOf({ image: ls, user: '1026:100', env: ['PUID=1000', 'PGID=1001'] })).toEqual({ uid: 1026, gid: 100 });
+    // the last one counts, as with docker run -e twice
+    expect(await userOf({ image: ls, env: ['PUID=5', 'PGID=6', 'PUID=1000'] })).toEqual({ uid: 1000, gid: 6 });
+    for (const env of [[], ['PUID=1000'], ['PGID=1000'], ['PUID=0', 'PGID=1000'], ['PUID=1000', 'PGID=0'], ['PUID=abc', 'PGID=1000'], ['PUID=', 'PGID='], ['PUID=1000 ', 'PGID=1000']]) {
+      expect(await userOf({ image: ls, env }), env.join(' ')).toBeNull();
+    }
+    // the op answer carries it (the backend moves as it)
+    w.cfg.answer = (c) => (c.verb === 'migrate-scan' ? { ...scanAnswer(OURS), layout: 'linuxserver' } : { error: 'invalid_body' });
+    const a = await scan(s, source({ image: ls, env: ['PUID=1000', 'PGID=1001'] }).id);
+    expect('scan' in a && a.scan?.user).toEqual({ uid: 1000, gid: 1001 });
   });
 
   it('a mount outside the base is source_outside_base with its container path only (never a host path)', async () => {

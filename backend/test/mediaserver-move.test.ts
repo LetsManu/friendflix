@@ -77,7 +77,14 @@ const newServer = (key: string) => ({
   before: null as ((c: Call) => Promise<void>) | null,
   /** a status to answer instead (a server still starting: 503) */
   fail: null as ((c: Call) => number | null) | null,
+  /** the items with their age rating scores (`scored`: the stored score is set), as the adoption of a Jellyfin below 12.2 leaves them */
+  rated: [] as RItem[],
+  /** what POST /Items/{id}/Refresh does: rescore the subtree (`fix`), nothing (`keep`), or answer this status */
+  refresh: 'fix' as 'fix' | 'keep' | number,
+  refreshed: [] as string[],
 });
+/** an item for the rating repair; a rating string starting with `?` does not resolve to a score */
+interface RItem { id: string; type: 'Movie' | 'Series' | 'Season' | 'Episode'; seriesId?: string; scored: boolean; official?: string; custom?: string }
 type Srv = ReturnType<typeof newServer>;
 /** the managed Ferrofin (the copied database) and the old Jellyfin the way back returns to */
 const server: Srv = newServer(KEY);
@@ -85,7 +92,30 @@ const old: Srv = newServer(OLD_KEY);
 let createdN = 0;
 const resetServer = () => { Object.assign(server, newServer(KEY)); Object.assign(old, newServer(OLD_KEY)); };
 const calls = (method: string, path: string, srv: Srv = server) => srv.calls.filter((c) => c.method === method && c.path === path);
+/** the id check's item lookups (not the rating repair's) */
+const idCalls = () => calls('GET', '/Items').filter((c) => c.query.has('ids'));
 const tokenOf = (h: string | null) => /Token="([^"]*)"/.exec(h ?? '')?.[1] ?? null;
+
+/** the score a scan gives: own custom, else own official, else (season, episode) the series' (each string only when it resolves) */
+function rescore(srv: Srv, id: string): void {
+  const res = (v?: string) => (v ? !v.startsWith('?') : null);
+  const own = (i: RItem) => (i.custom ? res(i.custom) : i.official ? res(i.official) : null);
+  for (const i of srv.rated.filter((x) => x.id === id || x.seriesId === id).sort((a) => (a.type === 'Series' || a.type === 'Movie' ? -1 : 1))) {
+    const series = srv.rated.find((x) => x.id === i.seriesId);
+    i.scored = own(i) ?? (series ? series.scored : false);
+  }
+}
+
+/** GET /Items with HasParentalRating=false: the items without a stored score (of the types asked, or of the ids asked), paged */
+function unscoredAnswer(srv: Srv, q: URLSearchParams): unknown[] {
+  const types = q.get('IncludeItemTypes')?.split(',');
+  const ids = q.get('Ids')?.split(',');
+  const start = Number(q.get('StartIndex') ?? 0), limit = Number(q.get('Limit') ?? 1e9);
+  const custom = (q.get('Fields') ?? '').split(',').includes('CustomRating');
+  return srv.rated.filter((i) => !i.scored && (!types || types.includes(i.type)) && (!ids || ids.includes(i.id))).slice(start, start + limit).map((i) => ({
+    Id: i.id, Type: i.type, ...(i.seriesId ? { SeriesId: i.seriesId } : {}), ...(i.official ? { OfficialRating: i.official } : {}), ...(custom && i.custom ? { CustomRating: i.custom } : {}),
+  }));
+}
 
 function serverAnswer(srv: Srv, c: Call): Response {
   const j = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
@@ -107,6 +137,15 @@ function serverAnswer(srv: Srv, c: Call): Response {
   if (c.method === 'GET' && c.path.startsWith('/Users/')) {
     const id = c.path.slice('/Users/'.length);
     return srv.users.has(id) ? j({ Id: id, Name: srv.accounts.get(id)?.name ?? 'x', Policy: srv.accounts.get(id)?.policy ?? {} }) : none(404);
+  }
+  if (c.method === 'GET' && c.path === '/Items' && c.query.get('HasParentalRating') === 'false') return j({ Items: unscoredAnswer(srv, c.query) });
+  const refresh = /^\/Items\/([0-9a-f]{32})\/Refresh$/.exec(c.path);
+  if (refresh && c.method === 'POST') {
+    srv.refreshed.push(refresh[1]!);
+    if (typeof srv.refresh === 'number') return none(srv.refresh);
+    if (!srv.rated.some((i) => i.id === refresh[1])) return none(404);
+    if (srv.refresh === 'fix') rescore(srv, refresh[1]!);
+    return none();
   }
   switch (`${c.method} ${c.path}`) {
     case 'GET /System/Info': return j({ Id: 'f'.repeat(32), Version: '10.10.3' });
@@ -323,7 +362,7 @@ describe('the move: the backend phases after the copy', () => {
     // every linked user checked, every item of the sample
     expect(calls('GET', `/Users/${hex(0xa1)}`)).toHaveLength(1);
     expect(calls('GET', `/Users/${hex(0xa2)}`)).toHaveLength(1);
-    expect(calls('GET', '/Items').map((c) => c.query.get('ids')).sort()).toEqual([1, 2, 3, 4, 5].map(hex));
+    expect(idCalls().map((c) => c.query.get('ids')).sort()).toEqual([1, 2, 3, 4, 5].map(hex));
     // the switch is audited without an address or a key
     const audits = (await env.pool.query<{ action: string; meta: Record<string, unknown> }>("select action, meta from audit_log where action like 'mediaserver.%' order by id")).rows;
     expect(audits).toEqual([{ action: 'mediaserver.moved', meta: { name: 'jellyfin' } }, { action: 'mediaserver.requests_repointed', meta: { ok: true } }]);
@@ -430,7 +469,7 @@ describe('the move: the backend phases after the copy', () => {
     for (let i = 1; i <= 200; i++) if (![3, 50, 120, 199].includes(i)) server.items.add(hex(i));
     await seedMove('verify');
     expect(await tick()).toBe('switch');
-    expect(calls('GET', '/Items')).toHaveLength(200);
+    expect(idCalls()).toHaveLength(200);
     expect(opBodies('migrate-abort')).toEqual([]);
     const client = new JellyfinClient(MANAGED, KEY, fetchImpl);
     expect(await verifyIds(env.ctx, client)).toEqual({ users: { total: 1, missing: 0, dead: 0 }, items: { sampled: 200, missing: 4 } });
@@ -459,7 +498,7 @@ describe('the move: the backend phases after the copy', () => {
     const r = await verifyIds(env.ctx, client);
     expect(r.users).toEqual({ total: 1, missing: 0, dead: 0 });
     expect(r.items).toEqual({ sampled: 8, missing: 0 });
-    expect(calls('GET', '/Items').map((c) => c.query.get('ids')).sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map(hex));
+    expect(idCalls().map((c) => c.query.get('ids')).sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map(hex));
   });
 
   describe('dead links: linked users the old Jellyfin did not know at the move\'s start', () => {
@@ -584,7 +623,7 @@ describe('the move: the backend phases after the copy', () => {
       server.users = new Set([hex(0xa1)]);
       await seedItems(uid, 3);
       for (let i = 1; i <= 3; i++) server.items.add(hex(i));
-      server.fail = (c) => (c.path === '/Items' ? 500 : null);
+      server.fail = (c) => (c.path === '/Items' && c.query.has('ids') ? 500 : null);
       await seedMove('verify');
       expect([await tick(), await tick(), await tick()]).toEqual(['waiting', 'waiting', 'waiting']);
       expect(await tick()).toBe('failed');
@@ -606,9 +645,202 @@ describe('the move: the backend phases after the copy', () => {
       server.users = new Set([hex(0xa1), hex(0xa2)]);
       await seedMove('verify');
       expect(await tick()).toBe('switch');
-      expect(calls('GET', '/Items')).toEqual([]);
+      expect(idCalls()).toEqual([]);
       const client = new JellyfinClient(MANAGED, KEY, fetchImpl);
       expect(await verifyIds(env.ctx, client)).toEqual({ users: { total: 2, missing: 0, dead: 0 }, items: { sampled: 0, missing: 0 } });
+    });
+  });
+
+  describe('the age ratings the adoption cleared (Ferrofin issue 827), repaired in verify', () => {
+    const S = (n: number) => hex(0x5000 + n);
+    const series = (n: number, o: Partial<RItem> = {}): RItem => ({ id: S(n), type: 'Series', scored: true, official: 'TV-14', ...o });
+    const child = (n: number, k: number, o: Partial<RItem> = {}): RItem => ({ id: hex(0x6000 + n * 100 + k), type: k === 0 ? 'Season' : 'Episode', seriesId: S(n), scored: false, ...o });
+    const ratingCalls = () => calls('GET', '/Items').filter((c) => c.query.get('HasParentalRating') === 'false');
+    const sourceVersion = (version: string | null) => { fake.media.move = { ...updMove('ready'), source: { name: 'jellyfin', version } }; };
+    /** the library as an adoption from Jellyfin 10.10 leaves it */
+    const adopted = () => {
+      server.rated = [
+        // a rated series: its season and episodes have no rating of their own and lost the series' score (must be repaired)
+        series(1), child(1, 0), child(1, 1), child(1, 2),
+        // a series without a rating: its episodes have none to inherit (as a fresh scan leaves them)
+        series(2, { official: undefined, scored: false }), child(2, 1),
+        // an episode whose own rating does not resolve: no score, also after a scan
+        series(3), child(3, 1, { official: '?unbekannt' }),
+        // a series with only a custom rating (the adoption scored official ones only) and its episode
+        series(4, { official: undefined, custom: 'FSK-16', scored: false }), child(4, 1),
+        // a film with only a custom rating, and one without any
+        { id: hex(0x7001), type: 'Movie', scored: false, custom: 'FSK-12' }, { id: hex(0x7002), type: 'Movie', scored: false },
+      ];
+    };
+
+    it('each series concerned is refreshed once, the id check waits, then passes with none left', async () => {
+      const uid = await seedUser({ user: hex(0xa1) });
+      server.users = new Set([hex(0xa1)]);
+      await seedItems(uid, 2);
+      server.items.add(hex(1)).add(hex(2));
+      adopted();
+      await seedMove('verify');
+      expect(await tick()).toBe('waiting');
+      // the rated series (inherited), the custom-rated series and film; the unrated series and the unresolvable rating are left alone
+      expect([...server.refreshed].sort()).toEqual([S(1), S(4), hex(0x7001)].sort());
+      for (const c of calls('POST', `/Items/${S(1)}/Refresh`)) {
+        expect(Object.fromEntries(c.query)).toEqual({ recursive: 'true', metadataRefreshMode: 'Default', imageRefreshMode: 'Default', replaceAllMetadata: 'false', replaceAllImages: 'false' });
+        expect(c.token).toBe(KEY);
+      }
+      // the detection: the admin key, every type, no user; the scored series looked up by id
+      const [page] = ratingCalls();
+      expect(Object.fromEntries(page!.query)).toMatchObject({ Recursive: 'true', IncludeItemTypes: 'Movie,Series,Season,Episode', HasParentalRating: 'false', Fields: 'CustomRating', StartIndex: '0', Limit: '1000' });
+      expect(page!.query.has('userId')).toBe(false);
+      expect(ratingCalls().some((c) => c.query.get('Ids')?.split(',').includes(S(1)))).toBe(true);
+      // the id check has not run yet; the progress is in the record
+      expect(idCalls()).toEqual([]);
+      expect(calls('GET', `/Users/${hex(0xa1)}`)).toEqual([]);
+      const m = (await readManaged(env.pool)).move!;
+      expect(m.phase).toBe('verify');
+      expect(m.ratings!.sent.map((x) => [x.id, x.n, x.must]).sort()).toEqual([[S(1), 1, true], [S(4), 1, false], [hex(0x7001), 1, false]].sort());
+      expect(m.ratings!.done).toBeUndefined();
+      // repaired: the next tick finds none left and goes on to the id check
+      expect(server.rated.filter((i) => i.seriesId === S(1)).every((i) => i.scored)).toBe(true);
+      expect(await tick()).toBe('switch');
+      expect(server.refreshed).toHaveLength(3);
+      expect(idCalls()).toHaveLength(2);
+      expect(opBodies('migrate-abort')).toEqual([]);
+    });
+
+    it('not from Jellyfin 12.2 or newer (its database has the routine: Ferrofin does not clear them); an unknown version is repaired', async () => {
+      for (const version of ['12.2.0', '12.4.20260101-120000', 'v13.0.1']) {
+        resetServer();
+        adopted();
+        sourceVersion(version);
+        await seedMove('verify');
+        expect(await tick(), version).toBe('switch');
+        expect(ratingCalls(), version).toEqual([]);
+        expect(server.refreshed, version).toEqual([]);
+      }
+      for (const version of [null, '10.11.8ubu2404-ls45', '12.1.3', 'latest']) {
+        resetServer();
+        adopted();
+        sourceVersion(version);
+        await seedMove('verify');
+        expect(await tick(), String(version)).toBe('waiting');
+        expect(server.refreshed, String(version)).toHaveLength(3);
+      }
+    });
+
+    it('a refresh the server refuses is tried again; the third refusal in a row fails the move (ratings_unrepaired)', async () => {
+      adopted();
+      server.refresh = 500;
+      await seedMove('verify');
+      expect(await tick()).toBe('waiting');
+      expect(await tick()).toBe('waiting');
+      expect(server.refreshed.filter((id) => id === S(1))).toHaveLength(2);
+      expect(await tick()).toBe('failed');
+      expect((await readManaged(env.pool)).move).toMatchObject({ phase: 'failed', error: 'ratings_unrepaired', failedIn: 'verify' });
+      expect(opBodies('migrate-abort')).toEqual([{ op: 'migrate-abort' }]);
+      expect(env.ctx.cfg.JELLYFIN_URL).toBe(OLD);
+      // a refused refresh that then works counts from zero again
+      resetFake();
+      resetServer();
+      adopted();
+      let n = 0;
+      server.fail = (c) => (c.method === 'POST' && c.path.endsWith('/Refresh') && ++n <= 2 ? 503 : null);
+      await seedMove('verify');
+      expect(await run('switch')).toEqual(['switch']);
+    });
+
+    it('a series whose episodes keep lacking its score is refreshed again after 20 minutes, three times, then the move fails', async () => {
+      adopted();
+      server.refresh = 'keep';
+      await seedMove('verify');
+      expect(await tick()).toBe('waiting');
+      // within the 20 minutes nothing is sent again
+      offset += 10 * 60_000;
+      expect(await tick()).toBe('waiting');
+      expect(server.refreshed).toHaveLength(3);
+      offset += 11 * 60_000;
+      expect(await tick()).toBe('waiting');
+      // the inherited one again; a custom rating a refresh did not score does not resolve: given up, not sent again
+      expect(server.refreshed.slice(3)).toEqual([S(1)]);
+      offset += 21 * 60_000;
+      expect(await tick()).toBe('waiting');
+      expect(server.refreshed.slice(4)).toEqual([S(1)]);
+      offset += 21 * 60_000;
+      expect(await tick()).toBe('failed');
+      expect((await readManaged(env.pool)).move).toMatchObject({ phase: 'failed', error: 'ratings_unrepaired' });
+      expect(opBodies('migrate-abort')).toHaveLength(1);
+    });
+
+    it('custom ratings that do not resolve are given up after their refresh: the move goes on', async () => {
+      server.rated = [series(4, { official: undefined, custom: '?Familie', scored: false }), child(4, 1), { id: hex(0x7001), type: 'Movie', scored: false, custom: '?Kinder' }];
+      await seedMove('verify');
+      expect(await tick()).toBe('waiting');
+      expect(await tick()).toBe('waiting');
+      offset += 21 * 60_000;
+      expect(await tick()).toBe('switch');
+      expect(server.refreshed).toHaveLength(2);
+    });
+
+    it('many series: 20 refreshes in flight at most, page by page; the rest follow as they clear', async () => {
+      for (let n = 1; n <= 25; n++) server.rated.push(series(n), ...Array.from({ length: 60 }, (_, k) => child(n, k + 1)));
+      await seedMove('verify');
+      expect(await tick()).toBe('waiting');
+      expect(server.refreshed).toHaveLength(20);
+      // 1500 episodes without a score: two pages
+      expect(ratingCalls().filter((c) => c.query.has('StartIndex')).map((c) => c.query.get('StartIndex'))).toEqual(['0', '1000']);
+      expect(await tick()).toBe('waiting');
+      expect(server.refreshed).toHaveLength(25);
+      expect(new Set(server.refreshed).size).toBe(25);
+      expect(await tick()).toBe('switch');
+    });
+
+    it('a pass longer than a tick goes on where it stopped; the last of several ticks counts only when a second one confirms it', async () => {
+      // 2500 episodes of unrated series ahead of the one to repair: three pages, each answered 15 s later (20 s per tick)
+      for (let n = 1; n <= 25; n++) server.rated.push(series(n, { official: undefined, scored: false }), ...Array.from({ length: 99 }, (_, k) => child(n, k + 1)));
+      server.rated.push(series(30), child(30, 1));
+      server.before = async (c) => { if (c.query.get('HasParentalRating') === 'false' && c.query.has('StartIndex')) offset += 15_000; };
+      const starts = () => ratingCalls().filter((c) => c.query.has('StartIndex')).map((c) => Number(c.query.get('StartIndex')));
+      await seedMove('verify');
+      expect(await tick()).toBe('waiting');
+      expect(starts()).toEqual([0, 1000]);
+      expect((await readManaged(env.pool)).move!.ratings).toMatchObject({ from: 2000 });
+      expect(server.refreshed).toEqual([]);
+      // the rest of the pass: the series found and refreshed (the pass ends; one that found something starts over)
+      expect(await tick()).toBe('waiting');
+      expect(starts().slice(2)).toEqual([2000]);
+      expect(server.refreshed).toEqual([S(30)]);
+      expect((await readManaged(env.pool)).move!.ratings!.from).toBeUndefined();
+      // a pass over two ticks that finds none left, then a second one to confirm it (a refresh may have shifted the pages)
+      expect([await tick(), await tick()]).toEqual(['waiting', 'waiting']);
+      expect((await readManaged(env.pool)).move!.ratings).toMatchObject({ quiet: 1, sent: [] });
+      expect(await tick()).toBe('waiting');
+      expect(await tick()).toBe('switch');
+      expect(starts().slice(3)).toEqual([0, 1000, 2000, 0, 1000, 2000]);
+      expect(server.refreshed).toEqual([S(30)]);
+    });
+
+    it('a server that answers late while refreshes run stalls the tick without counting a retry', async () => {
+      adopted();
+      server.refresh = 'keep';
+      await seedMove('verify');
+      expect(await tick()).toBe('waiting');
+      server.fail = (c) => (c.query.get('HasParentalRating') === 'false' ? 503 : null);
+      for (let i = 0; i < 5; i++) expect(await tick()).toBe('waiting');
+      const m = (await readManaged(env.pool)).move!;
+      expect(m).toMatchObject({ phase: 'verify', ratings: { stalls: 5 } });
+      expect(m.tries).toBeUndefined();
+      server.fail = null;
+      server.refresh = 'fix';
+      for (const id of [S(1), S(4), hex(0x7001)]) rescore(server, id);
+      expect(await tick()).toBe('switch');
+    });
+
+    it('before any refresh, a server that does not answer the detection takes the phase\'s own retries', async () => {
+      adopted();
+      server.fail = (c) => (c.query.get('HasParentalRating') === 'false' ? 503 : null);
+      await seedMove('verify');
+      expect([await tick(), await tick(), await tick()]).toEqual(['waiting', 'waiting', 'waiting']);
+      expect(await tick()).toBe('failed');
+      expect((await readManaged(env.pool)).move).toMatchObject({ phase: 'failed', error: 'unexpected', failedIn: 'verify' });
     });
   });
 
@@ -623,7 +855,7 @@ describe('the move: the backend phases after the copy', () => {
     for (let i = 1; i <= 250; i++) server.items.add(hex(i));
     const client = new JellyfinClient(MANAGED, KEY, fetchImpl);
     expect(await verifyIds(env.ctx, client)).toEqual({ users: { total: 1, missing: 0, dead: 0 }, items: { sampled: 200, missing: 0 } });
-    expect(calls('GET', '/Items').map((c) => c.query.get('ids')).sort()).toEqual(Array.from({ length: 200 }, (_, i) => hex(i + 1)));
+    expect(idCalls().map((c) => c.query.get('ids')).sort()).toEqual(Array.from({ length: 200 }, (_, i) => hex(i + 1)));
   });
 
   it('the way back is the stored address, read in the switch transaction (m4)', async () => {
