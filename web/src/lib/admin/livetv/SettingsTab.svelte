@@ -32,6 +32,8 @@
 
   /** the page's Live-TV state (the switch reads the updater's part of it) */
   export let s: LivetvAdminState | null = null;
+  /** Portainer is recreating livetv after a switch (the page follows it) */
+  export let gpuRedeploy = false;
 
   let items: SettingView[] | null = null, failed = false;
   let edits: Record<string, Draft> = {};
@@ -101,7 +103,7 @@
 </script>
 
 <div class="stack">
-  {#if s}<GpuCard {s} on:saved />{/if}
+  {#if s}<GpuCard {s} redeploying={gpuRedeploy} on:saved />{/if}
 
   <AdminCard title={$t('settings.groups.livetv')}>
     {#if failed}

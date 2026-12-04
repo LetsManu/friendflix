@@ -51,6 +51,9 @@ const dict: Translation<typeof de> = {
     registry_failed: 'The registry could not be reached. Nothing was downloaded or started. Try again in a moment.',
     tag_failed: 'The downloaded image could not be tagged locally (docker image tag). Nothing was started.',
     gpu_manual: 'The graphics unit is set through the Compose file and cannot be changed here.',
+    gpu_manual_portainer: 'In a Portainer stack you set up NVIDIA by hand (see the guide).',
+    portainer: 'Portainer refused the redeploy. Check the stack in Portainer and the Portainer settings in Admin → Settings → Updates.',
+    portainer_unreachable: 'Portainer cannot be reached. Check PORTAINER_URL in Admin → Settings → Updates.',
     updaterBusy: 'An update is running right now. Try again afterwards.',
     tooSoon: 'Too many attempts. Wait a few minutes.',
     generic: 'That did not work.',
@@ -106,9 +109,18 @@ const dict: Translation<typeof de> = {
       nvidia: 'Live TV uses the graphics unit (NVIDIA).',
     },
     manual: 'Set through the Compose file (<kbd>{file}</kbd>). It can only be changed there.',
+    portainer: {
+      redeploying: 'Portainer is recreating Live TV …',
+      notApplied: 'Live TV does not use the graphics unit yet. Check the stack and its logs in Portainer (see the guide).',
+      manual: 'Set by hand in your Portainer stack. It can only be changed there (see the guide).',
+      nvidia: 'In a Portainer stack you set up NVIDIA by hand (see the guide). This switch does not set it.',
+      addLines: 'Through the webhook FriendFlix does not change the stack itself. Portainer → Stacks → your stack → Environment variables: add these lines, then “Update the stack”.',
+      removeLines: 'Through the webhook FriendFlix does not change the stack itself. Portainer → Stacks → your stack → Environment variables: delete the two variables <kbd>LIVETV_GPU_DEVICE</kbd> and <kbd>LIVETV_RENDER_GID</kbd>, then “Update the stack”.',
+      linesLabel: 'Lines for the stack’s environment variables',
+    },
     lock: {
       noUpdater: 'The updater sets the graphics unit. Without it, only the Compose file works (see the guide).',
-      foreign: 'This stack is managed by Portainer or another tool: add the Live TV GPU file there (see the guide).',
+      foreign: 'This stack is managed by Portainer or another tool. With Portainer: add its API or webhook in Admin → Settings → Updates, then it works here (see the guide).',
       outdated: 'This updater does not know the switch yet. Update it first (Admin → Update → “Update the updater”).',
     },
     err: {
@@ -117,6 +129,7 @@ const dict: Translation<typeof de> = {
       nvidia_missing: 'Docker has no NVIDIA Container Toolkit: Live TV runs without NVIDIA, on the processor.',
       gpu_unusable: 'Live TV did not start with the graphics unit and now runs without it, on the processor.',
       overlay_invalid: 'The generated file for the graphics unit was changed and is not used. Apply your choice again.',
+      portainer: 'The stack could not be read in Portainer. Check the Portainer settings in Admin → Settings → Updates.',
     },
   },
   status: {

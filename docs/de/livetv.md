@@ -57,8 +57,34 @@ Systemcheck (*Live-TV-Umwandlung*, mit einem Knopf zum Schalter) sagen warum: ke
 der nur der Gruppe `root` gehört, Docker ohne NVIDIA-Runtime, livetv startete mit der Grafikeinheit nicht, oder die Overlay-Datei
 war verändert.
 
-**Ohne den Schalter (Alternative):** Bei einem Portainer-Stack, ohne Updater oder wenn du lieber mit Dateien arbeitest, füge ein
-Overlay von Hand hinzu. Es hat Vorrang vor dem Schalter, der dann nur angezeigt wird (*über die Compose-Datei gesetzt*).
+**In einem Portainer-Stack** setzt der Schalter zwei Variablen des Stacks, die `compose.prod.yaml` beim Dienst `livetv` liest:
+`LIVETV_GPU_DEVICE` und `LIVETV_RENDER_GID` (nicht gesetzt bekommt livetv keine Grafikeinheit). Wie, hängt davon ab, was unter
+*Admin → Einstellungen → Updates* eingerichtet ist; ohne API und ohne Webhook bleibt der Schalter gesperrt.
+
+- **Portainer-API** (`PORTAINER_URL`, `PORTAINER_API_KEY`, `PORTAINER_STACK_ID`): *Übernehmen* setzt die beiden Variablen
+  (*Intel · AMD*, Render-Gruppe automatisch gefunden) oder entfernt sie (*Aus*) und lässt Portainer den Stack neu deployen, alle
+  anderen Variablen, auch `FF_TAG`, unverändert. Images werden nicht geladen, also wird nur `livetv` neu erstellt und FriendFlix
+  nicht aktualisiert; ein Stack aus Git holt dabei seine Compose-Datei an seiner Referenz neu. Die Karte zeigt *Portainer setzt
+  Live-TV neu auf …*, bis livetv die Grafikeinheit meldet.
+- **Nur Webhook:** FriendFlix kann die Variablen des Stacks nicht ändern, deshalb zeigt *Übernehmen* einmalig die Zeilen zum
+  Hinzufügen, mit Kopier-Knopf, zum Beispiel:
+
+  ```text
+  LIVETV_GPU_DEVICE=/dev/dri:/dev/dri
+  LIVETV_RENDER_GID=109
+  ```
+
+  Füge sie in Portainer unter *Stacks* → dein Stack → *Environment variables* hinzu, dann *Update the stack*. Zum Ausschalten
+  löschst du dort beide Variablen und aktualisierst den Stack noch einmal.
+- **NVIDIA** setzt der Schalter in einem Portainer-Stack nicht: Installiere das NVIDIA Container Toolkit auf dem Host und füge den
+  Block `deploy:` aus `compose.livetv-nvidia.yaml` von Hand beim Dienst `livetv` in die Compose-Datei des Stacks ein (bei einem
+  Stack aus Git in die Compose-Datei an seiner Referenz).
+
+Ein Wert, den du für `LIVETV_GPU_DEVICE` von Hand setzt (alles außer `/dev/dri:/dev/dri`), hat Vorrang: Der Schalter wird dann nur
+angezeigt.
+
+**Ohne den Schalter (Alternative):** Ohne Updater oder wenn du lieber mit Dateien arbeitest, füge ein Overlay von Hand hinzu. Es
+hat Vorrang vor dem Schalter, der dann nur angezeigt wird (*über die Compose-Datei gesetzt*).
 
 - **Intel / AMD:** `compose.livetv-gpu.yaml` reicht `/dev/dri` durch und fügt die Render-Gruppe hinzu. Ihre ID herausfinden und
   setzen:

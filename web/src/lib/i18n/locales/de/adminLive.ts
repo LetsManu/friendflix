@@ -49,6 +49,9 @@ export default {
     registry_failed: 'Die Registry war nicht erreichbar. Es wurde nichts geladen oder gestartet. Versuch es gleich noch einmal.',
     tag_failed: 'Das geladene Image ließ sich lokal nicht markieren (docker image tag). Es wurde nichts gestartet.',
     gpu_manual: 'Die Grafikeinheit ist über die Compose-Datei gesetzt und lässt sich hier nicht ändern.',
+    gpu_manual_portainer: 'NVIDIA richtest du in einem Portainer-Stack von Hand ein (siehe Anleitung).',
+    portainer: 'Portainer hat das Neu-Deployen abgelehnt. Prüfe den Stack in Portainer und die Portainer-Einstellungen unter Admin → Einstellungen → Updates.',
+    portainer_unreachable: 'Portainer ist nicht erreichbar. Prüfe PORTAINER_URL unter Admin → Einstellungen → Updates.',
     updaterBusy: 'Ein Update läuft gerade. Danach geht es wieder.',
     tooSoon: 'Zu viele Versuche. Warte ein paar Minuten.',
     generic: 'Das hat nicht geklappt.',
@@ -104,9 +107,18 @@ export default {
       nvidia: 'Live-TV nutzt die Grafikeinheit (NVIDIA).',
     },
     manual: 'Über die Compose-Datei gesetzt (<kbd>{file}</kbd>). Ändern lässt es sich nur dort.',
+    portainer: {
+      redeploying: 'Portainer setzt Live-TV neu auf …',
+      notApplied: 'Live-TV nutzt die Grafikeinheit noch nicht. Prüfe den Stack und seine Logs in Portainer (siehe Anleitung).',
+      manual: 'In deinem Portainer-Stack von Hand gesetzt. Ändern lässt es sich nur dort (siehe Anleitung).',
+      nvidia: 'NVIDIA richtest du in einem Portainer-Stack von Hand ein (siehe Anleitung). Dieser Schalter setzt es nicht.',
+      addLines: 'Über den Webhook ändert FriendFlix den Stack nicht selbst. Portainer → Stacks → dein Stack → Environment variables: diese Zeilen hinzufügen, dann „Update the stack“.',
+      removeLines: 'Über den Webhook ändert FriendFlix den Stack nicht selbst. Portainer → Stacks → dein Stack → Environment variables: die beiden Variablen <kbd>LIVETV_GPU_DEVICE</kbd> und <kbd>LIVETV_RENDER_GID</kbd> löschen, dann „Update the stack“.',
+      linesLabel: 'Zeilen für die Umgebungsvariablen des Stacks',
+    },
     lock: {
       noUpdater: 'Die Grafikeinheit stellt der Updater ein. Ohne ihn geht es nur über die Compose-Datei (siehe Anleitung).',
-      foreign: 'Dieser Stack wird von Portainer oder einem anderen Werkzeug verwaltet: Füge dort die GPU-Datei für Live-TV hinzu (siehe Anleitung).',
+      foreign: 'Dieser Stack wird von Portainer oder einem anderen Werkzeug verwaltet. Mit Portainer: Hinterlege API oder Webhook unter Admin → Einstellungen → Updates, dann geht es hier (siehe Anleitung).',
       outdated: 'Dieser Updater kennt den Schalter noch nicht. Aktualisiere ihn zuerst (Admin → Update → „Updater aktualisieren“).',
     },
     err: {
@@ -115,6 +127,7 @@ export default {
       nvidia_missing: 'Docker hat kein NVIDIA Container Toolkit: Live-TV läuft ohne NVIDIA, auf dem Prozessor.',
       gpu_unusable: 'Live-TV startete mit der Grafikeinheit nicht und läuft jetzt ohne sie, auf dem Prozessor.',
       overlay_invalid: 'Die erzeugte Datei für die Grafikeinheit war verändert und wird nicht benutzt. Übernimm die Auswahl noch einmal.',
+      portainer: 'Der Stack ließ sich in Portainer nicht lesen. Prüfe die Portainer-Einstellungen unter Admin → Einstellungen → Updates.',
     },
   },
   status: {

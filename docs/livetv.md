@@ -55,8 +55,33 @@ If the chosen unit cannot be used, Live TV still starts, on the processor, and b
 (*Live-TV-Umwandlung*, with a button to the switch) say why: no render node under `/dev/dri`, a render node that belongs only to
 group `root`, Docker without the NVIDIA runtime, livetv that did not start with the unit, or a changed overlay file.
 
-**Without the switch (alternative):** with a Portainer stack, without the updater, or if you prefer files, add an overlay by hand.
-It wins over the switch, which then shows read-only (*über die Compose-Datei gesetzt*).
+**In a Portainer stack** the switch sets two variables of the stack that `compose.prod.yaml` reads on `livetv`,
+`LIVETV_GPU_DEVICE` and `LIVETV_RENDER_GID` (unset, livetv gets no graphics unit). How depends on what is set up under
+*Admin → Einstellungen → Updates*; with neither the API nor a webhook the switch stays read-only.
+
+- **Portainer API** (`PORTAINER_URL`, `PORTAINER_API_KEY`, `PORTAINER_STACK_ID`): *Übernehmen* sets the two variables (*Intel ·
+  AMD*, render group found automatically) or removes them (*Aus*) and has Portainer redeploy the stack with every other variable,
+  `FF_TAG` included, unchanged. Images are not pulled, so only `livetv` is recreated and FriendFlix is not updated; a stack from Git
+  re-clones its compose file at its reference on this redeploy. The card says *Portainer setzt Live-TV neu auf …* until livetv
+  reports the unit.
+- **Webhook only:** FriendFlix cannot change the stack's variables, so *Übernehmen* shows the lines to add, once, with a copy
+  button, for example:
+
+  ```text
+  LIVETV_GPU_DEVICE=/dev/dri:/dev/dri
+  LIVETV_RENDER_GID=109
+  ```
+
+  Add them in Portainer under *Stacks* → your stack → *Environment variables*, then *Update the stack*. To switch off, delete both
+  variables there and update the stack again.
+- **NVIDIA** is not set by the switch in a Portainer stack: install the NVIDIA Container Toolkit on the host and add the `deploy:`
+  block of `compose.livetv-nvidia.yaml` to the `livetv` service of the stack's compose file by hand (for a stack from Git, in the
+  compose file at its reference).
+
+A value you set by hand for `LIVETV_GPU_DEVICE` (anything but `/dev/dri:/dev/dri`) wins: the switch then shows read-only.
+
+**Without the switch (alternative):** without the updater, or if you prefer files, add an overlay by hand. It wins over the
+switch, which then shows read-only (*über die Compose-Datei gesetzt*).
 
 - **Intel / AMD:** `compose.livetv-gpu.yaml` maps `/dev/dri` and adds the render group. Find its id and set it:
 

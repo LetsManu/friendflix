@@ -189,6 +189,16 @@ export interface LivetvMock {
   gpuHw: { dri: { found: boolean; vendor: 'intel' | 'amd' | 'other' | null }; nvidia: boolean };
   gpuPosts: string[];
   gpuError: string | null;
+  /**
+   * a Portainer stack with Portainer set up (backend `updater.portainer`): 'api' = a switch answers 202 `{ gpu, redeploy: true }` and
+   * livetv reports the unit after `gpuRedeployPolls` more GETs of the state (no job); 'webhook' = 409 `gpu_env_needed` with the lines
+   * (dri: the two lines with `gpuRenderGid`, off: none). NVIDIA answers 409 gpu_manual_portainer in both. null = not such a stack
+   * (the default: the own-stack switch, or a foreign stack still locked)
+   */
+  portainer: 'api' | 'webhook' | null;
+  gpuRenderGid: number;
+  gpuRedeployPolls: number;
+  gpuRedeployLeft: number;
 }
 /** Admin → Live-TV → Aufnahmen: storage, the Jellyfin libraries with their folders, the metadata list, and the writes made */
 export interface RecAdminMock {
@@ -611,6 +621,7 @@ export function livetvMock(): LivetvMock {
     benchmark: null, advice: null, refuse: null, failedSources: 0, detectLag: 0, offLag: 2, lagLeft: 0, lagTo: true, gets: 0, posts: [], area: livetvAreaMock(), status: ltvStatusMock(),
     rec: recAdminMock(),
     gpu: { mode: 'off', chosen: false, applied: null, manual: null, error: null }, gpuHw: { dri: { found: false, vendor: null }, nvidia: false }, gpuPosts: [], gpuError: null,
+    portainer: null, gpuRenderGid: 109, gpuRedeployPolls: 2, gpuRedeployLeft: 0,
   };
 }
 
@@ -921,6 +932,8 @@ function livetvState(lt: LivetvMock) {
   lt.gets++;
   const install = () => { lt.installed = true; lt.ltState = 'enabled'; lt.ltError = null; };
   if (lt.lagLeft > 0 && --lt.lagLeft === 0) { if (lt.lagTo) install(); else lt.installed = false; }
+  // Portainer recreated livetv after a switch (API): livetv reports what it got (`gpuError` set: nothing, it runs on the processor)
+  if (lt.gpuRedeployLeft > 0 && --lt.gpuRedeployLeft === 0 && lt.gpu) lt.gpu = { ...lt.gpu, applied: lt.gpu.mode === 'dri' && !lt.gpuError ? 'dri' : null };
   // the job moves one step per poll; its end flips installed after `detectLag` (enable) / `offLag` (disable / remove) more polls,
   // like the backend's cached detection; the updater's own state changes at once
   if (lt.job?.state === 'running' && String(lt.job.action).startsWith('livetv-')) {
@@ -947,6 +960,7 @@ function livetvState(lt: LivetvMock) {
       error: lt.updater ? lt.updaterError : null,
       livetv: lt.updater && !lt.ltOld && !lt.updaterError ? { state: lt.ltState, container: lt.installed ? 'running' : null, error: lt.ltError } : null,
       gpu: lt.updater && !lt.ltOld && !lt.updaterError ? lt.gpu : null,
+      portainer: lt.updater && !lt.updaterError ? lt.portainer : null,
     },
     envLine: ENV_LINE, benchmark: lt.installed ? lt.benchmark : null,
     gpu: { jellyfin: lt.installed ? 'qsv' : null, livetv: lt.installed ? { driver: 'iHD', devices: 1 } : null, advice: lt.installed ? lt.advice : null },
@@ -975,6 +989,16 @@ function livetvRoute(lt: LivetvMock, m: string, p: string, sp: URLSearchParams, 
     lt.gpuPosts.push(body?.mode);
     if (lt.refuse) { const r = lt.refuse; lt.refuse = null; return J({ error: r.error }, r.status); }
     if (!lt.updater) return J({ error: 'no_updater' }, 409);
+    if (lt.portainer) {
+      // backend updater.ts livetvGpuPortainer: NVIDIA by hand; dri needs a render node; webhook: the lines; API: Portainer recreates livetv
+      if (body?.mode === 'nvidia') return J({ error: 'gpu_manual_portainer' }, 409);
+      if (body?.mode === 'dri' && !lt.gpuHw.dri.found) return J({ error: 'gpu_missing' }, 409);
+      if (lt.portainer === 'webhook') return J({ error: 'gpu_env_needed', lines: body?.mode === 'dri' ? ['LIVETV_GPU_DEVICE=/dev/dri:/dev/dri', `LIVETV_RENDER_GID=${lt.gpuRenderGid}`] : [] }, 409);
+      if (lt.job?.state === 'running') return J({ error: 'busy' }, 409);
+      lt.gpu = { mode: body.mode, chosen: body.mode !== 'off', applied: lt.gpu?.applied ?? null, manual: null, error: null };
+      lt.gpuRedeployLeft = lt.gpuRedeployPolls;
+      return J({ gpu: { ...lt.gpu, applied: null }, redeploy: true }, 202);
+    }
     if (lt.stack === 'foreign') return J({ error: 'foreign_stack' }, 409);
     if (!lt.gpu) return J({ error: 'updater_outdated' }, 409);
     if (lt.gpu.manual) return J({ error: 'gpu_manual' }, 409);

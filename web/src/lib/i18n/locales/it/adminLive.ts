@@ -51,6 +51,9 @@ const dict: Translation<typeof de> = {
     registry_failed: 'Il registry non è raggiungibile. Nulla è stato scaricato o avviato. Riprova tra poco.',
     tag_failed: 'Non è stato possibile etichettare localmente l’immagine scaricata (docker image tag). Nulla è stato avviato.',
     gpu_manual: 'L’unità grafica è impostata nel file Compose e qui non si può cambiare.',
+    gpu_manual_portainer: 'In uno stack di Portainer, NVIDIA si configura a mano (vedi la guida).',
+    portainer: 'Portainer ha rifiutato il nuovo deploy. Controlla lo stack in Portainer e le impostazioni di Portainer in Admin → Impostazioni → Aggiornamenti.',
+    portainer_unreachable: 'Portainer non è raggiungibile. Controlla PORTAINER_URL in Admin → Impostazioni → Aggiornamenti.',
     updaterBusy: 'È in corso un aggiornamento. Riprova dopo.',
     tooSoon: 'Troppi tentativi. Attendi qualche minuto.',
     generic: 'Non ha funzionato.',
@@ -106,9 +109,18 @@ const dict: Translation<typeof de> = {
       nvidia: 'La TV in diretta usa l’unità grafica (NVIDIA).',
     },
     manual: 'Impostato nel file Compose (<kbd>{file}</kbd>). Si può cambiare solo lì.',
+    portainer: {
+      redeploying: 'Portainer sta ricreando la TV in diretta …',
+      notApplied: 'La TV in diretta non usa ancora l’unità grafica. Controlla lo stack e i suoi log in Portainer (vedi la guida).',
+      manual: 'Impostato a mano nel tuo stack di Portainer. Si può cambiare solo lì (vedi la guida).',
+      nvidia: 'In uno stack di Portainer, NVIDIA si configura a mano (vedi la guida). Questa impostazione non lo applica.',
+      addLines: 'Con il webhook FriendFlix non modifica lo stack da solo. Portainer → Stacks → il tuo stack → Environment variables: aggiungi queste righe, poi «Update the stack».',
+      removeLines: 'Con il webhook FriendFlix non modifica lo stack da solo. Portainer → Stacks → il tuo stack → Environment variables: elimina le due variabili <kbd>LIVETV_GPU_DEVICE</kbd> e <kbd>LIVETV_RENDER_GID</kbd>, poi «Update the stack».',
+      linesLabel: 'Righe per le variabili d’ambiente dello stack',
+    },
     lock: {
       noUpdater: 'L’unità grafica la imposta l’updater. Senza di esso funziona solo con il file Compose (vedi la guida).',
-      foreign: 'Questo stack è gestito da Portainer o da un altro strumento: aggiungi lì il file GPU della TV in diretta (vedi la guida).',
+      foreign: 'Questo stack è gestito da Portainer o da un altro strumento. Con Portainer: imposta la sua API o il webhook in Admin → Impostazioni → Aggiornamenti, poi funziona qui (vedi la guida).',
       outdated: 'Questo updater non conosce ancora questa impostazione. Prima aggiornalo (Admin → Aggiornamento → «Aggiorna l’updater»).',
     },
     err: {
@@ -117,6 +129,7 @@ const dict: Translation<typeof de> = {
       nvidia_missing: 'Docker non ha il NVIDIA Container Toolkit: la TV in diretta funziona senza NVIDIA, sul processore.',
       gpu_unusable: 'La TV in diretta non si è avviata con l’unità grafica e ora funziona senza, sul processore.',
       overlay_invalid: 'Il file generato per l’unità grafica è stato modificato e non viene usato. Applica di nuovo la scelta.',
+      portainer: 'Non è stato possibile leggere lo stack in Portainer. Controlla le impostazioni di Portainer in Admin → Impostazioni → Aggiornamenti.',
     },
   },
   status: {

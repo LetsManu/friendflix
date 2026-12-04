@@ -29,7 +29,10 @@
   import StatusTab from '#lib/admin/livetv/StatusTab.svelte';
   import { TABS, tabOf, type Tab } from '#lib/admin/livetv/sources';
   import { pageStore } from '#lib/page';
-  import { POLL_MS, SETTLE_MS, enableMode, errorKey, jobRunning, livetvJob, phase, settleAfter, settled, type LivetvAdminState, type LivetvGpu, type LivetvJob, type Settle } from '#lib/admin/livetv/state';
+  import {
+    GPU_REDEPLOY_MS, POLL_MS, SETTLE_MS, enableMode, errorKey, gpuRedeployed, jobRunning, livetvJob, phase, settleAfter, settled, type GpuMode, type LivetvAdminState,
+    type LivetvGpu, type LivetvJob, type Settle,
+  } from '#lib/admin/livetv/state';
   import { busyKeys, runAction } from '#lib/ui/action';
   import Button from '#lib/ui/Button.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
@@ -42,6 +45,11 @@
   let target: Settle = null, settleUntil = 0, settle: Settle = null;
   let timer: ReturnType<typeof setTimeout> | undefined, gone = false;
   let offOpen = false, offTrigger: HTMLElement | null = null;
+  /**
+   * a graphics unit switch in a Portainer stack (API): Portainer recreates livetv, there is no updater job to follow, so the page asks
+   * until livetv reports the asked unit (or GPU_REDEPLOY_MS ran out); null = none
+   */
+  let gpuWait: { mode: GpuMode; until: number } | null = null;
 
   const page$ = pageStore();
   $: tab = tabOf($page$.url.searchParams.get('tab'));
@@ -55,11 +63,11 @@
   }
 
   $: mode = s ? enableMode(s) : 'env';
-  $: ph = s ? phase(s, settle) : 'offer';
+  $: ph = s ? phase(s, settle, !!gpuWait) : 'offer';
 
   const schedule = () => {
     clearTimeout(timer);
-    if (!gone && s && (jobRunning(s) || settle)) timer = setTimeout(load, POLL_MS);
+    if (!gone && s && (jobRunning(s) || settle || gpuWait)) timer = setTimeout(load, POLL_MS);
   };
   async function load() {
     const wasRunning = s ? jobRunning(s) : false, wasInstalled = s?.installed;
@@ -74,6 +82,7 @@
       } else if (wasInstalled !== undefined && wasInstalled !== s.installed) void refreshSummary();
       if (settled(target, s.installed)) { target = null; settleUntil = 0; }
       settle = target && Date.now() < settleUntil && !jobRunning(s) ? target : null;
+      if (gpuWait && (gpuRedeployed(s, gpuWait.mode) || Date.now() >= gpuWait.until)) gpuWait = null;
     }
     schedule();
   }
@@ -104,10 +113,14 @@
     await refreshSummary();
     await goto('/admin');
   }
-  /** the graphics unit switch was saved: its new state, and the job that recreates a running Live TV (followed like any livetv job) */
-  function gpuSaved(e: CustomEvent<{ gpu: LivetvGpu; job: LivetvJob | null }>) {
+  /**
+   * the graphics unit switch was saved: its new state, and the job that recreates a running Live TV (followed like any livetv job), or
+   * (`redeploy`, a Portainer stack) Portainer recreating it
+   */
+  function gpuSaved(e: CustomEvent<{ gpu: LivetvGpu; job: LivetvJob | null; redeploy: boolean }>) {
     if (!s) return;
     target = null; settleUntil = 0; settle = null;
+    gpuWait = e.detail.redeploy ? { mode: e.detail.gpu.mode, until: Date.now() + GPU_REDEPLOY_MS } : null;
     s = { ...s, updater: { ...s.updater, gpu: e.detail.gpu, job: e.detail.job ?? s.updater.job } };
     schedule();
   }
@@ -144,7 +157,7 @@
     {:else if tab === 'groups'}<GroupsTab />
     {:else if tab === 'guide'}<GuideTab />
     {:else if tab === 'recordings'}<RecordingsTab />
-    {:else if tab === 'settings'}<SettingsTab {s} on:saved={gpuSaved} />
+    {:else if tab === 'settings'}<SettingsTab {s} gpuRedeploy={!!gpuWait} on:saved={gpuSaved} />
     {:else}<StatusTab {s} stopping={ph === 'stopping'} on:off={(e) => { offTrigger = e.detail; offOpen = true; }} />{/if}
   </div>
 {:else}

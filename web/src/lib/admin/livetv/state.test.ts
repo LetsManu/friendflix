@@ -3,13 +3,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AdminSummary } from '../summary';
 import {
-  detectedGpu, enableMode, errorKey, gpuKey, gpuLock, gpuPreselect, jobRunning, livetvJob, manualFile, navGuess, navShown, otherJobRunning, phase, rememberNav, settleAfter, settled,
+  GPU_REDEPLOY_MS, detectedGpu, enableMode, errorKey, gpuDirty, gpuEnvLines, gpuKey, gpuLock, gpuNvidiaManual, gpuPreselect, gpuRedeployed, gpuRefusalKey, jobRunning, livetvJob, manualFile, navGuess, navShown, otherJobRunning, phase, rememberNav, settleAfter, settled,
   stopFailedShown, type GpuHardware, type LivetvAdminState, type LivetvGpu,
 } from './state';
 
 const base = (): LivetvAdminState => ({
   installed: false, reachable: false, version: null, wanted: false, offerHidden: false,
-  updater: { available: true, stack: 'own', job: null, error: null, livetv: { state: 'absent', container: null, error: null }, gpu: { mode: 'off', chosen: false, applied: null, manual: null, error: null } },
+  updater: { available: true, stack: 'own', job: null, error: null, livetv: { state: 'absent', container: null, error: null }, gpu: { mode: 'off', chosen: false, applied: null, manual: null, error: null }, portainer: null },
   envLine: 'COMPOSE_PROFILES=livetv', benchmark: null, gpu: { jellyfin: null, livetv: null, advice: null },
 });
 const withUpdater = (s: LivetvAdminState, u: Partial<LivetvAdminState['updater']>): LivetvAdminState => ({ ...s, updater: { ...s.updater, ...u } });
@@ -238,5 +238,74 @@ describe('the graphics unit switch', () => {
     expect(phase(done, 'on')).toBe('area');
     expect(phase({ ...done, wanted: true }, null)).toBe('wantedDown');
     expect(errorKey('gpu_manual')).toBe('gpu_manual');
+  });
+
+  describe('in a Portainer stack', () => {
+    const api = (o: Partial<LivetvGpu> = {}) => withUpdater(base(), { stack: 'foreign', portainer: 'api', gpu: g(o) });
+    const hook = (o: Partial<LivetvGpu> = {}) => withUpdater(base(), { stack: 'foreign', portainer: 'webhook', gpu: g(o) });
+
+    it('gpuLock: API or webhook set up unlocks the switch; without either it stays locked as a foreign stack', () => {
+      expect(gpuLock(api())).toBeNull();
+      expect(gpuLock(hook())).toBeNull();
+      // a Portainer stack the updater cannot tell (stack null) but with Portainer set up
+      expect(gpuLock(withUpdater(base(), { stack: null, portainer: 'api', gpu: g() }))).toBeNull();
+      expect(gpuLock(withUpdater(base(), { stack: 'foreign', portainer: null }))).toBe('foreign');
+      // a hand-set variable or NVIDIA set by hand: read-only
+      expect(gpuLock(api({ mode: 'dri', chosen: true, manual: 'dri' }))).toBe('manual');
+      expect(gpuLock(hook({ manual: 'nvidia' }))).toBe('manual');
+    });
+    it('shows what applies, never the detected unit as a suggestion (an admin who switched off is not nudged back)', () => {
+      expect(gpuPreselect(g(), hw(true, false), true)).toBe('off');
+      expect(gpuPreselect(g({ mode: 'dri' }), hw(true, false), true)).toBe('dri');
+      expect(gpuPreselect(g({ mode: 'dri', chosen: true }), hw(false, true), true)).toBe('dri');
+      expect(gpuPreselect(g({ manual: 'nvidia' }), hw(true, true), true)).toBe('nvidia');
+      expect(gpuPreselect(null, hw(true, false), true)).toBe('off');
+    });
+    it('gpuDirty: only a change of the applied mode; the own stack still offers the found unit', () => {
+      expect(gpuDirty(api(), 'off')).toBe(false);
+      expect(gpuDirty(api(), 'dri')).toBe(true);
+      expect(gpuDirty(api({ mode: 'dri', chosen: true }), 'dri')).toBe(false);
+      expect(gpuDirty(api({ mode: 'dri', chosen: true }), 'off')).toBe(true);
+      expect(gpuDirty(hook({ mode: 'dri' }), 'dri')).toBe(false);
+      expect(gpuDirty(hook({ mode: 'dri' }), 'off')).toBe(true);
+      // NVIDIA is a hand edit in Portainer: nothing to apply
+      expect(gpuDirty(api(), 'nvidia')).toBe(false);
+      expect([gpuNvidiaManual(api(), 'nvidia'), gpuNvidiaManual(hook(), 'nvidia'), gpuNvidiaManual(api(), 'dri'), gpuNvidiaManual(base(), 'nvidia')]).toEqual([true, true, false, false]);
+      // own stack, never saved: the found unit is a suggestion to save; a locked switch never is dirty
+      expect(gpuDirty(base(), 'dri')).toBe(true);
+      expect(gpuDirty(base(), 'off')).toBe(false);
+      expect(gpuDirty(base(), 'nvidia')).toBe(true);
+      expect(gpuDirty(withUpdater(base(), { stack: 'foreign' }), 'dri')).toBe(false);
+      expect(gpuDirty(api({ manual: 'dri' }), 'off')).toBe(false);
+      expect(gpuDirty(withUpdater(base(), { gpu: null }), 'dri')).toBe(false);
+    });
+    it('webhook: the lines of a refused switch to add (or [] to remove both); any other answer is none', () => {
+      expect(gpuEnvLines({ error: 'gpu_env_needed', lines: ['LIVETV_GPU_DEVICE=/dev/dri:/dev/dri', 'LIVETV_RENDER_GID=109'] })).toEqual(['LIVETV_GPU_DEVICE=/dev/dri:/dev/dri', 'LIVETV_RENDER_GID=109']);
+      expect(gpuEnvLines({ error: 'gpu_env_needed', lines: [] })).toEqual([]);
+      expect(gpuEnvLines({ error: 'gpu_env_needed' })).toBeNull();
+      expect(gpuEnvLines({ error: 'gpu_env_needed', lines: [1] })).toBeNull();
+      expect(gpuEnvLines({ error: 'busy' })).toBeNull();
+      expect(gpuEnvLines(null)).toBeNull();
+    });
+    it('refusals: no usable render node has the card text, Portainer codes their own, the rest generic', () => {
+      expect(gpuRefusalKey('gpu_missing')).toBe('adminLive.gpuSwitch.err.gpu_missing');
+      expect(gpuRefusalKey('gpu_group')).toBe('adminLive.gpuSwitch.err.gpu_group');
+      for (const c of ['gpu_manual_portainer', 'portainer', 'portainer_unreachable', 'busy', 'foreign_stack']) expect(gpuRefusalKey(c)).toBe(`adminLive.err.${c}`);
+      expect(gpuRefusalKey('gpu_env_needed')).toBe('adminLive.err.generic');
+      expect(gpuRefusalKey(null)).toBe('adminLive.err.generic');
+    });
+    it('API: the area stays while Portainer recreates livetv, until it is detected with the asked unit', () => {
+      expect(phase(api(), null, true)).toBe('area');
+      expect(phase(api(), null)).toBe('offer');
+      const on = { ...api({ mode: 'dri', chosen: true }), installed: true };
+      expect(gpuRedeployed(on, 'dri')).toBe(false);
+      expect(gpuRedeployed(withUpdater(on, { gpu: g({ mode: 'dri', chosen: true, applied: 'dri' }) }), 'dri')).toBe(true);
+      expect(gpuRedeployed(withUpdater(on, { gpu: g({ applied: 'dri' }) }), 'off')).toBe(false);
+      expect(gpuRedeployed(withUpdater(on, { gpu: g() }), 'off')).toBe(true);
+      // not detected (being recreated): never done, also for off
+      expect(gpuRedeployed({ ...on, installed: false, updater: { ...on.updater, gpu: g() } }, 'off')).toBe(false);
+      expect(gpuRedeployed(withUpdater(on, { gpu: null }), 'off')).toBe(true);
+      expect(GPU_REDEPLOY_MS).toBeGreaterThanOrEqual(30_000);
+    });
   });
 });
