@@ -47,7 +47,7 @@ describe('the overlay templates', () => {
       `${good}  backend:\n    privileged: true\n`,
       `${good}# more\n`,
       good.replace(/^# .*\n/, ''),
-      good.replace('\n', '\r\n'),
+      good.replaceAll('\n', '\r\n'), good.replace(/\n$/, '\r\n'),
       renderOverlay('nvidia').replace('count: 1', 'count: all'),
       renderOverlay('nvidia').replace('[gpu, video]', '[gpu, video, compute]'),
       '', 'services: {}\n',
