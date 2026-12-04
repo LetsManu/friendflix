@@ -136,8 +136,15 @@ Assistent weitergeht.
   fehlende GPU, einen fehlgeschlagenen Auftrag (`managed_job_failed`), ein Image, das länger als 7 Tage vom festgelegten Stand
   abweicht, und eine Sicherung, die älter als 30 Tage ist. Ein Container, dessen Labels stimmen, dessen Konfiguration aber
   außerhalb von FriendFlix geändert wurde (in Portainer kam ein Port oder ein Recht hinzu), ist `managed_tampered`: Er wird nie
-  gestartet oder übernommen; *Neu anlegen* ersetzt ihn aus der Vorlage. Direkt nach dem Start des Updaters, bis er den Status des
-  Medienservers einmal gelesen hat (die Prüfung der Image-Signatur kann bis zu 2 Minuten dauern), bleibt die Zeile neutral
+  gestartet oder übernommen. Der Updater nennt die abweichende Einstellung (ihren Schlüssel, nie ihren Wert) einmal in seinem Log,
+  unter *Admin → Update* und auf seiner Standardausgabe (`docker logs` des Updaters), zum Beispiel
+  `media managed_tampered: HostConfig.RestartPolicy was changed outside FriendFlix (container friendflix-mediaserver)`. Mach diese
+  Änderung rückgängig (eine Neustart-Regel: `docker update --restart unless-stopped friendflix-mediaserver`); danach übernimmt der
+  Updater den Container von selbst wieder. Die Neustart-Regel `always`, die manche NAS-Docker-Apps setzen, nimmt der Wächter hin.
+  Nur als letzter Ausweg und nur bei einem Server, der nicht von Jellyfin umgezogen ist, ersetzt *Neu anlegen* ihn aus der
+  Vorlage: Das entfernt die Daten des Servers. Bei einem umgezogenen Server wären das die von Jellyfin übernommenen Daten, deshalb
+  schlägt der Systemcheck es dort nie vor (der Knopf wird dort auch nicht angeboten). Direkt nach dem Start des Updaters, bis er
+  den Status des Medienservers einmal gelesen hat (die Prüfung der Image-Signatur kann bis zu 2 Minuten dauern), bleibt die Zeile neutral
   (`not_set_up` / `managed_starting`); die Karte und der Medien-Schritt der Einrichtung zeigen *Medienserver-Status wird gelesen…*
   ohne Auswahl und Aktionen (Angebotsgrund `starting`) und lesen alle 2 Sekunden neu.
 - **Einen Titel neu einlesen (*Neu einlesen*):** Der verwaltete Server hat kein eigenes Dashboard, deshalb machen Admins (im
@@ -363,6 +370,7 @@ Adresse und *Entfernen* mit `use_way_back` abgelehnt.
 | `jellyfin_unreachable` | Umzug: Dein Jellyfin hat die Abfrage der verknüpften Benutzer mit der gespeicherten Adresse und dem Schlüssel nicht beantwortet; nichts wurde gestartet. Rückweg: Das alte Jellyfin antwortet nicht mit der gespeicherten Adresse und dem Schlüssel. FriendFlix bleibt auf Ferrofin. |
 | `use_way_back` | Ein umgezogener Server, dessen alter Jellyfin-Container da ist, geht nur mit *Zurück zu Jellyfin* zurück. |
 | `backup_premove` | Die Sicherung ist von vor dem Umzug: Ihre Benutzer und Titel haben andere IDs. Stell eine ab dem Umzug wieder her. |
+| `managed_tampered` | Eine Einstellung des Containers des umgezogenen Servers wurde außerhalb von FriendFlix geändert (das Log des Updaters nennt sie, siehe *Systemcheck* oben). Mach die Änderung rückgängig; entferne den Server nie, seine Daten sind die aus deinem Jellyfin übernommenen. |
 
 Zeigt ein Umzug die Warnung, dass *der Updater den Umzug als abgebrochen meldet*, prüfe, ob Ferrofin läuft, und geh sonst zurück.
 Das Audit-Protokoll hält `mediaserver.moved`, `mediaserver.requests_repointed` (mit dem Ergebnis) und `mediaserver.back` fest.

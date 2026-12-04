@@ -108,7 +108,16 @@ describe('media.managed', () => {
   });
 
   it('tampered → problem managed_tampered', async () => {
-    expect(await lineFor((s) => { s.container!.tampered = true; s.container!.state = 'exited'; })).toMatchObject({ status: 'problem', cause: 'managed_tampered' });
+    expect(await lineFor((s) => { s.container!.tampered = true; s.container!.state = 'exited'; })).toMatchObject({ status: 'problem', cause: 'managed_tampered', fix: 'managed_tampered' });
+  });
+
+  it('tampered after a move → its own fix sentence, never "Neu anlegen" (it would remove the adopted data)', async () => {
+    const s = status();
+    s.container!.tampered = true;
+    const v = viewOf(s, 'ferrofin');
+    v.managed.migratedFrom = { name: 'jellyfin', version: '10.10.3', at: ago(10) };
+    v.move = { ...v.move, migratedFrom: v.managed.migratedFrom, sourceState: 'exited' };
+    expect(await managedLine(env, v, updater(s))).toMatchObject({ status: 'problem', cause: 'managed_tampered', fix: 'managed_tampered_moved' });
   });
 
   it('desired running and the container missing or not running → problem managed_down', async () => {

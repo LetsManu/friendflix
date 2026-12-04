@@ -269,6 +269,32 @@ describe('managed container guard on inspect', () => {
     expect(() => assertManagedInspect(dri, { ...X, gpu: 'dri' })).toThrow(expect.objectContaining({ field: 'HostConfig.Runtime' }));
   });
 
+  it('inspect accepts the restart policy always (a NAS Docker app sets it), nothing else', () => {
+    const always = inspect();
+    always.HostConfig.RestartPolicy = { Name: 'always', MaximumRetryCount: 0 };
+    expect(() => assertManagedInspect(always, X)).not.toThrow();
+    const policies: [string, Body][] = [
+      ['no', { Name: 'no', MaximumRetryCount: 0 }],
+      ['empty', { Name: '', MaximumRetryCount: 0 }],
+      ['on-failure', { Name: 'on-failure', MaximumRetryCount: 3 }],
+      ['on-failure without retries', { Name: 'on-failure', MaximumRetryCount: 0 }],
+      ['always with an extra key', { Name: 'always', MaximumRetryCount: 0, Extra: 'x' }],
+      ['always with retries', { Name: 'always', MaximumRetryCount: 5 }],
+    ];
+    for (const [name, rp] of policies) {
+      const i = inspect();
+      i.HostConfig.RestartPolicy = rp;
+      expect(() => assertManagedInspect(i, X), name).toThrow(expect.objectContaining({ field: expect.stringMatching(/^HostConfig\.RestartPolicy/) }));
+    }
+    const missing = inspect();
+    delete missing.HostConfig.RestartPolicy;
+    expect(() => assertManagedInspect(missing, X)).toThrow(expect.objectContaining({ field: 'HostConfig.RestartPolicy' }));
+    // what FriendFlix creates stays unless-stopped: a create body with always is still refused
+    const b = ok();
+    b.HostConfig.RestartPolicy = { Name: 'always' };
+    expect(() => assertManaged(b, E)).toThrow(expect.objectContaining({ field: 'HostConfig.RestartPolicy' }));
+  });
+
   it('inspect tolerates an anonymous volume at an image volume and a jellyfin image env', () => {
     const i = inspect();
     i.Mounts.push({ Type: 'volume', Name: 'e'.repeat(64), Source: '/var/lib/docker/volumes/e/_data', Destination: '/state', Driver: 'local', Mode: '', RW: true, Propagation: '' });

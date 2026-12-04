@@ -126,7 +126,14 @@ The wizard's media step offers the same path under the setup session; it ends wh
   folder that one of these checks found missing (for example an unmounted NAS share), a missing GPU, a failed job
   (`managed_job_failed`), an image that differs from its pin for more than 7 days and a backup older than 30 days. A container
   whose labels are right but whose configuration was changed outside FriendFlix (a port or privileges added in Portainer) is
-  `managed_tampered`: it is never started or adopted; *Neu anlegen* replaces it from the template. Right after the updater starts,
+  `managed_tampered`: it is never started or adopted. The updater names the differing setting (its key, never its value) once in
+  its log, in *Admin → Update* and on its stdout (`docker logs` of the updater), for example
+  `media managed_tampered: HostConfig.RestartPolicy was changed outside FriendFlix (container friendflix-mediaserver)`. Undo that
+  change (a restart policy: `docker update --restart unless-stopped friendflix-mediaserver`); the updater then takes the
+  container over again by itself. The guard accepts the restart policy `always`, which some NAS Docker apps set. Only as a last
+  resort, and only on a server that was not moved from Jellyfin, *Neu anlegen* replaces it from the template: that removes the
+  server's data. On a moved server it would remove the data taken over from Jellyfin, so the Systemcheck never suggests it there
+  (the button is not offered either). Right after the updater starts,
   until it has read the media server's status once (checking the image signature can take up to 2 minutes), the line stays neutral
   (`not_set_up` / `managed_starting`), the card and the wizard's media step show *Medienserver-Status wird gelesen…* without
   choices or actions (offer reason `starting`) and read again every 2 seconds.
@@ -334,6 +341,7 @@ and *Entfernen* is offered again. Until then every switch to an address and *Ent
 | `jellyfin_unreachable` | Move: your Jellyfin did not answer the look-up of the linked users with the saved address and key; nothing was started. Way back: the old Jellyfin does not answer with the saved address and key. FriendFlix stays on Ferrofin. |
 | `use_way_back` | A moved server whose old Jellyfin container is there leaves only through *Zurück zu Jellyfin*. |
 | `backup_premove` | The backup is from before the move: its users and titles have other ids. Restore one from the move on. |
+| `managed_tampered` | A setting of the moved server's container was changed outside FriendFlix (the updater's log names it, see *Systemcheck* above). Undo that change; never remove the server, its data are the ones taken over from your Jellyfin. |
 
 If a move shows the warning that *the updater reports the move as cancelled*, check that Ferrofin runs and otherwise go back.
 The audit log records `mediaserver.moved`, `mediaserver.requests_repointed` (with whether it worked) and `mediaserver.back`.
