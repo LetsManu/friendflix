@@ -59,7 +59,9 @@ war verändert.
 
 **In einem Portainer-Stack** setzt der Schalter zwei Variablen des Stacks, die `compose.prod.yaml` beim Dienst `livetv` liest:
 `LIVETV_GPU_DEVICE` und `LIVETV_RENDER_GID` (nicht gesetzt bekommt livetv keine Grafikeinheit). Wie, hängt davon ab, was unter
-*Admin → Einstellungen → Updates* eingerichtet ist; ohne API und ohne Webhook bleibt der Schalter gesperrt.
+*Admin → Einstellungen → Updates* eingerichtet ist; ohne API und ohne Webhook bleibt der Schalter gesperrt. In einem Stack, den der
+Updater betreibt, beide Variablen nicht setzen: Der Schalter nutzt dort sein eigenes Overlay, und dieselbe Gruppe doppelt ließe
+Compose livetv ablehnen.
 
 - **Portainer-API** (`PORTAINER_URL`, `PORTAINER_API_KEY`, `PORTAINER_STACK_ID`): *Übernehmen* setzt die beiden Variablen
   (*Intel · AMD*, Render-Gruppe automatisch gefunden) oder entfernt sie (*Aus*) und lässt Portainer den Stack neu deployen, alle

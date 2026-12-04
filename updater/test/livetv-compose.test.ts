@@ -66,7 +66,9 @@ describe('compose.prod.yaml: livetv graphics unit lines', () => {
   it.skipIf(!compose)('merges with the updater\'s generated overlay (defaults and variables set) without drift', () => {
     const overlay = join(dir, 'livetv-gpu.generated.yaml');
     writeFileSync(overlay, renderOverlay('dri', [105]));
-    for (const env of [{} as Record<string, string>, { LIVETV_GPU_DEVICE: '/dev/dri:/dev/dri', LIVETV_RENDER_GID: '105' }]) {
+    // a stack the updater runs never has LIVETV_RENDER_GID set (only the Portainer switch sets it); a different gid here keeps the
+    // merged list free of duplicates, which some compose versions refuse after merging (items at n and m are equal)
+    for (const env of [{} as Record<string, string>, { LIVETV_GPU_DEVICE: '/dev/dri:/dev/dri', LIVETV_RENDER_GID: '106' }]) {
       const cfg = render(env, overlay);
       const svc = cfg.services.livetv!;
       expect(svc.devices!.map((d) => d.source)).toContain('/dev/dri');

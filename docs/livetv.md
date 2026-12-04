@@ -57,7 +57,8 @@ group `root`, Docker without the NVIDIA runtime, livetv that did not start with 
 
 **In a Portainer stack** the switch sets two variables of the stack that `compose.prod.yaml` reads on `livetv`,
 `LIVETV_GPU_DEVICE` and `LIVETV_RENDER_GID` (unset, livetv gets no graphics unit). How depends on what is set up under
-*Admin → Einstellungen → Updates*; with neither the API nor a webhook the switch stays read-only.
+*Admin → Einstellungen → Updates*; with neither the API nor a webhook the switch stays read-only. In a stack the updater runs,
+leave both variables unset: the switch there uses its own overlay, and the same group in both would make compose refuse livetv.
 
 - **Portainer API** (`PORTAINER_URL`, `PORTAINER_API_KEY`, `PORTAINER_STACK_ID`): *Übernehmen* sets the two variables (*Intel ·
   AMD*, render group found automatically) or removes them (*Aus*) and has Portainer redeploy the stack with every other variable,
