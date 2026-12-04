@@ -6,6 +6,7 @@ import { loadConfig } from './config.js';
 import { Docker, StepError, execRunner, type ImageInfo, type ServiceState } from './docker.js';
 import type { StackInfo } from './stack.js';
 import { Updater, type Ops } from './job.js';
+import { GpuOverlay, prepareOverlay, type GpuHardware } from './livetvGpu.js';
 import { BACKUP_DIR, UPLOAD_MAX, decodePassphrase, download, removeStaleParts, upload } from './mediaserver/backup.js';
 import { Engine } from './mediaserver/engine.js';
 import { readFacts } from './mediaserver/facts.js';
@@ -208,7 +209,8 @@ export async function status(d: AppDeps) {
     stack: stack?.stack ?? null, stackReason: stack?.reason ?? null, stackDir: stack?.workingDir ?? null, projectDir: stack?.projectDir ?? null,
     // the optional livetv service: what the updater did (enabled / disabled / absent) and whether its container runs
     // error: why an update or rollback disabled it on its own (pull_failed / verify_failed / restart_failed / unhealthy)
-    livetv: { state: s.livetv, container: livetv, error: s.livetvError },
+    // gpu: the graphics unit chosen in Admin → Live-TV, what livetv's last start got, a manual overlay that wins, why it is not used
+    livetv: { state: s.livetv, container: livetv, error: s.livetvError, gpu: d.updater.gpuView() },
     // the managed media server (status.ts): never a code, a password or a path below the base
     mediaserver,
   };
@@ -351,9 +353,16 @@ export function handler(d: AppDeps) {
     if (r.route === 'livetv') {
       const parsed = jsonBody(req, body);
       if (!parsed.ok) return send(res, parsed.status, { error: parsed.error });
-      // exactly {op: 'enable'}, {op: 'disable'} or {op: 'remove', data: boolean}: no image, service, tag or volume can be named
+      // exactly {op: 'enable'}, {op: 'disable'}, {op: 'remove', data: boolean} or {op: 'gpu', mode}: no image, service, tag, volume,
+      // device or group can be named
       const op = parseLivetvBody(parsed.value);
       if (!op) return send(res, 400, { error: 'invalid_body' });
+      if (op.op === 'gpu') {
+        const g = d.updater.setLivetvGpu(op.mode);
+        if (!g.ok) return send(res, g.error === 'no_target' ? 400 : 409, { error: g.error });
+        // a job while livetv is enabled (it is recreated with the choice), else only stored
+        return g.job ? send(res, 202, { job: g.job, gpu: g.gpu }) : send(res, 200, { gpu: g.gpu });
+      }
       const started = d.updater.startLivetv(op);
       if (!started.ok) return send(res, started.error === 'busy' ? 409 : 400, { error: started.error });
       return send(res, 202, { job: started.job });
@@ -441,8 +450,14 @@ export function livetvView(docker: Pick<Docker, 'livetvContainer'>, ttlMs = 10_0
  * both. Every registry digest the job resolves also goes into the status page's cache (`statusRegistry`; a failure drops its
  * entry): after an update the status compares with what the job installed, never with an older cached digest.
  */
-export function dockerOps(docker: Docker, healthUrl: string, fetchImpl: typeof fetch = fetch, statusRegistry?: CachedRegistry): Ops {
+export function dockerOps(docker: Docker, healthUrl: string, fetchImpl: typeof fetch = fetch, statusRegistry?: CachedRegistry,
+  gpu?: { overlay: Pick<GpuOverlay, 'write' | 'remove'>; detect: () => Promise<GpuHardware> }): Ops {
   return {
+    // the generated GPU overlay of livetv (livetvGpu.ts): only with the overlay store and a detection (the media server's gpu helper)
+    ...(gpu ? {
+      livetvGpu: (mode: Parameters<NonNullable<Ops['livetvGpu']>>[0]) => prepareOverlay(gpu.overlay, mode, docker.manualGpu(), gpu.detect),
+      livetvGpuManual: () => docker.manualGpu(),
+    } : {}),
     images: (t, s) => docker.images(t, s),
     registryDigest: async (s, t) => {
       try {
@@ -483,13 +498,25 @@ export function start(env: NodeJS.ProcessEnv = process.env): Server {
   const cfg = loadConfig(env);
   // the livetv profile follows the updater's state (set below; read on every compose command)
   let livetvEnabled = (): boolean => false;
+  // livetv's generated GPU overlay, in the updater's own state volume (compose reads it there: it runs in this container); read back
+  // against the template the state names right before each command that renders or starts livetv (set below)
+  const overlay = new GpuOverlay(cfg.stateDir);
+  let gpuPath = (): string | null => null;
   const docker = new Docker({ projectDir: cfg.projectDir, files: cfg.composeFiles, autoFiles: cfg.composeFilesAuto, projectName: cfg.projectName, repo: cfg.repo, dockerHost: cfg.dockerHost,
-    livetv: () => livetvEnabled(), self: cfg.self }, execRunner);
+    livetv: () => livetvEnabled(), livetvGpu: () => gpuPath(), self: cfg.self }, execRunner);
+  // the render nodes and the NVIDIA runtime: the media server's `gpu` helper (bound once the media parts exist)
+  let detect = async (): Promise<GpuHardware> => ({ dri: [], nvidia: false });
   // the media jobs need the updater and the update job needs their phase: bound once both exist
   let jobs: MediaJobs | null = null;
   // the registry digests for the status page: 10 min per image and tag (a failure 1 min); the job always asks anew and primes it
   const registry = cachedRegistry(cfg.repo);
-  const updater = new Updater(dockerOps(docker, cfg.backendHealthUrl, fetch, registry), fileStore(cfg.stateDir), { mediaPhase: (job) => (jobs ? jobs.phase(job) : Promise.resolve(null)) });
+  const updater = new Updater(dockerOps(docker, cfg.backendHealthUrl, fetch, registry, { overlay, detect: () => detect() }), fileStore(cfg.stateDir),
+    { mediaPhase: (job) => (jobs ? jobs.phase(job) : Promise.resolve(null)) });
+  gpuPath = () => {
+    const r = overlay.check(updater.gpuWant);
+    if (r && 'error' in r) { updater.gpuRefused(); return null; }
+    return r?.path ?? null;
+  };
   // plain archives an interrupted media server backup or upload left behind (they hold password hashes and keys)
   void removeStaleParts(BACKUP_DIR);
   livetvEnabled = () => updater.livetv === 'enabled';
@@ -498,6 +525,7 @@ export function start(env: NodeJS.ProcessEnv = process.env): Server {
   const log = (msg: string) => console.log(`${new Date().toISOString()} updater: ${msg}`);
   const media = mediaParts(cfg, docker, updater);
   jobs = media.jobs;
+  detect = () => media.api.service.gpu();
   const app = handler({ updater, verifier, services, registry, stack: stackView(docker), livetv: livetvView(docker), self: { version: cfg.version, sha: cfg.gitSha }, warn: log, media: media.api });
   const server = createServer((req, res) => { void app(req, res).catch(() => { if (!res.headersSent) send(res, 500, { error: 'internal' }); }); });
   // the upload stream may take long (20 GiB); JSON bodies have their own 10-s deadline (readBody), streams an idle limit

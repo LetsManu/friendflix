@@ -172,8 +172,9 @@ export function updaterRoute(u: UpdaterMock | null, settings: SettingsMock, m: s
  * when it ended; `outcome` is how (succeeded, failed with `error`, or rolled_back with the rollback step, a failed first enable cleaned up).
  */
 export type LivetvJobOutcome = 'succeeded' | 'failed' | 'rolled_back';
-export function livetvJob(action: 'livetv-enable' | 'livetv-disable' | 'livetv-remove'): any {
-  const enable = action === 'livetv-enable';
+export function livetvJob(action: 'livetv-enable' | 'livetv-disable' | 'livetv-remove' | 'livetv-gpu'): any {
+  // a new graphics unit runs the enable's steps (livetv-gpu)
+  const enable = action === 'livetv-enable' || action === 'livetv-gpu';
   return {
     id: 'fedcba9876543210', action, state: 'running', step: enable ? 'pull' : 'restart', from: null, to: 'sha-c0be6c5', startedAt: new Date().toISOString(), finishedAt: null, error: null,
     steps: enable
@@ -184,7 +185,7 @@ export function livetvJob(action: 'livetv-enable' | 'livetv-disable' | 'livetv-r
 /** one step further; returns true when the job ended in this call */
 export function advanceLivetvJob(j: any, tick: number, polls: number, outcome: LivetvJobOutcome, error: string | null): boolean {
   if (!j || j.state !== 'running') return false;
-  const enable = j.action === 'livetv-enable';
+  const enable = j.action === 'livetv-enable' || j.action === 'livetv-gpu';
   const set = (step: string, steps: Record<string, string>) => { j.step = step; Object.assign(j.steps, steps); };
   if (enable && tick < polls - 1) {
     const order = ['pull', 'verify', 'restart', 'health'];

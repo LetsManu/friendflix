@@ -21,7 +21,7 @@ const MOVE_ONLY: readonly MediaStepName[] = ['copy_bulk', 'stop_source', 'copy',
 const MOVE_ORDER: readonly MediaStepName[] = ['check', 'pull', 'verify', 'snapshot', 'copy_bulk', 'stop_source', 'copy', 'create', 'start', 'health', 'adopt', 'rollback'];
 export type MediaStepName = (typeof MEDIA_STEPS)[number];
 /** the updater's last job can be one of Live TV's or the media server's too (backend updater.ts UpdaterJobAction) */
-export type UpdaterJobAction = UpdaterAction | 'livetv-enable' | 'livetv-disable' | 'livetv-remove' | MediaJobAction;
+export type UpdaterJobAction = UpdaterAction | 'livetv-enable' | 'livetv-disable' | 'livetv-remove' | 'livetv-gpu' | MediaJobAction;
 /** succeeded_mediaserver_failed: FriendFlix was updated, its media server phase failed (and the old media server came back) */
 export type JobState = 'running' | 'succeeded' | 'failed' | 'rolled_back' | 'succeeded_mediaserver_failed';
 export interface UpdaterJob {

@@ -9,7 +9,8 @@ import { bounded } from '../health.js';
 import type { Ctx } from '../ctx.js';
 import { roleExists } from '../rolecat.js';
 import { loadSession, requireAdmin, sessionHash } from '../session.js';
-import { startLivetvJob, updaterView, type LivetvOp } from '../updater.js';
+import { LIVETV_GPU_MODES, setLivetvGpu, startLivetvJob, updaterView, type LivetvOp } from '../updater.js';
+import { mediaOp } from '../mediaserver/client.js';
 import { dropLivetvProof } from './client.js';
 import { detectLivetv, enableBenchmark, livetvInstalled, livetvSystem } from './detect.js';
 import { LivetvError } from './client.js';
@@ -55,6 +56,8 @@ function justFinished(job: { action: string; state: string; finishedAt: string |
 }
 
 const disableBody = z.object({ removeImage: z.boolean(), removeCache: z.boolean() });
+const gpuBody = z.object({ mode: z.enum(LIVETV_GPU_MODES) }).strict();
+const RENDER_NODE = /^renderD[0-9]{1,4}$/;
 const startLiveBody = z.object({ startLive: z.boolean() }).strict();
 
 // ---- channel groups (spec §9.3) ----
@@ -126,6 +129,9 @@ export function livetvAdminRoutes(app: FastifyInstance, ctx: Ctx) {
         error: view.present && 'error' in view ? view.error : null,
         // state: absent | disabled | enabled | stop_failed; error: why an update turned it off on its own (null = none); null = an updater from before livetv
         livetv: status?.livetv ? { state: status.livetv.state, container: status.livetv.container, error: status.livetv.error } : null,
+        // the graphics unit of livetv (Einstellungen): the choice, what the last start got, a manual overlay that wins, why not used;
+        // null = an updater from before the switch (or none)
+        gpu: status?.livetv?.gpu ?? null,
       },
       envLine: ENV_LINE,
       // the measurement launched when livetv first appeared after enabling: started (= launched; its result shows on the conversions
@@ -182,6 +188,44 @@ export function livetvAdminRoutes(app: FastifyInstance, ctx: Ctx) {
     if (removeCache && !removeImage) return reply.code(400).send({ error: 'invalid', field: 'removeCache' });
     const actor = req.user!.id;
     return run(removeImage ? { op: 'remove', data: removeCache } : { op: 'disable' }, actor, reply, req.log, 'livetv.disable', { removeImage, removeCache });
+  });
+
+  // ---- Grafikeinheit für Live-TV (Einstellungen): the switch instead of a compose file; the updater writes the overlay ----
+
+  /**
+   * what the host has, for the switch's preselection: whether a render node is there (and its vendor) and whether Docker has the NVIDIA
+   * runtime, from the updater's `gpu` helper (the same detection the managed media server uses). Never a group id or a path.
+   */
+  app.get('/api/admin/livetv/gpu', admin, async (_req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const r = await mediaOp(ctx, { op: 'gpu' });
+    if (!r) return reply.code(409).send({ error: 'no_updater' });
+    if (r.status !== 200) return reply.code(502).send({ error: 'updater_error' });
+    const o = (r.json ?? {}) as { dri?: unknown; nvidia?: unknown };
+    const nodes = (Array.isArray(o.dri) ? o.dri : []).flatMap((d): Array<'intel' | 'amd' | 'other'> => {
+      const n = (d ?? {}) as Record<string, unknown>;
+      return typeof n.node === 'string' && RENDER_NODE.test(n.node) ? [n.vendor === 'intel' || n.vendor === 'amd' ? n.vendor : 'other'] : [];
+    });
+    return { dri: { found: nodes.length > 0, vendor: nodes.find((v) => v !== 'other') ?? nodes[0] ?? null }, nvidia: o.nvidia === true };
+  });
+
+  /**
+   * `POST /api/admin/livetv/gpu { mode: off | dri | nvidia }`: stored by the updater; while livetv runs it is recreated with the choice
+   * (202 with the job), else 200 with the stored choice. Refusals are fixed codes (no_updater, foreign_stack, updater_outdated,
+   * gpu_manual: a compose file sets it, busy). Audited `livetv.gpu` with the mode and the outcome.
+   */
+  const gpuLimited = { ...admin, config: { rateLimit: { max: 5, timeWindow: '2 minutes', keyGenerator: () => 'livetv-gpu', hook: 'preHandler' as const } } };
+  app.post('/api/admin/livetv/gpu', gpuLimited, async (req, reply) => {
+    const b = parse(gpuBody, req.body, reply);
+    if (!b) return reply;
+    const actor = req.user!.id;
+    const r = await setLivetvGpu(ctx, b.mode, actor);
+    await audit(ctx, actor, 'livetv.gpu', undefined, { mode: b.mode, outcome: r.ok ? (r.job ? 'started' : 'stored') : r.error });
+    if (!r.ok) {
+      req.log.warn({ error: r.error }, 'livetv gpu switch refused');
+      return reply.code(r.status).send({ error: r.error });
+    }
+    return reply.code(r.job ? 202 : 200).send({ gpu: r.gpu, job: r.job });
   });
 
   // ---- Gruppen & Rechte (spec §8, §9.3): every write drops the cached channel sets (groups.ts) and is audited livetv.group.* ----

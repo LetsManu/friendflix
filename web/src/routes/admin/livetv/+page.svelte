@@ -8,7 +8,7 @@
    * the default and has no parameter; on a phone the tabs are a scrolling chip row): *Quellen* (SourcesTab), *Kanäle*, *Gruppen &
    * Rechte*, *Programmführer* (GuideTab: the match counts; Tasks 23–25 fill the others), *Live-Status* (StatusTab: budget, tiles, running
    * channels, events, pushed streams, version, GPU advice, the speed measurement's outcome, "Live-TV ausschalten …"), *Aufnahmen*
-   * (RecordingsTab, Phase 3: storage mode, library, limits, the list, delete all) and *Einstellungen* (SettingsTab: the four LIVETV_* settings through the settings API, the SRT ports read-only). The shell and the page's cards own the <h1> / <title>.
+   * (RecordingsTab, Phase 3: storage mode, library, limits, the list, delete all) and *Einstellungen* (SettingsTab: the graphics unit switch through the updater, the four LIVETV_* settings through the settings API, the SRT ports read-only). The shell and the page's cards own the <h1> / <title>.
    */
   import { onDestroy, onMount } from 'svelte';
   import { goto } from '$app/navigation';
@@ -29,7 +29,7 @@
   import StatusTab from '#lib/admin/livetv/StatusTab.svelte';
   import { TABS, tabOf, type Tab } from '#lib/admin/livetv/sources';
   import { pageStore } from '#lib/page';
-  import { POLL_MS, SETTLE_MS, enableMode, errorKey, jobRunning, livetvJob, phase, settleAfter, settled, type LivetvAdminState, type LivetvJob, type Settle } from '#lib/admin/livetv/state';
+  import { POLL_MS, SETTLE_MS, enableMode, errorKey, jobRunning, livetvJob, phase, settleAfter, settled, type LivetvAdminState, type LivetvGpu, type LivetvJob, type Settle } from '#lib/admin/livetv/state';
   import { busyKeys, runAction } from '#lib/ui/action';
   import Button from '#lib/ui/Button.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
@@ -104,6 +104,13 @@
     await refreshSummary();
     await goto('/admin');
   }
+  /** the graphics unit switch was saved: its new state, and the job that recreates a running Live TV (followed like any livetv job) */
+  function gpuSaved(e: CustomEvent<{ gpu: LivetvGpu; job: LivetvJob | null }>) {
+    if (!s) return;
+    target = null; settleUntil = 0; settle = null;
+    s = { ...s, updater: { ...s.updater, gpu: e.detail.gpu, job: e.detail.job ?? s.updater.job } };
+    schedule();
+  }
   async function disable(e: CustomEvent<{ removeImage: boolean; removeCache: boolean }>) {
     const r = await runAction({ key: 'livetv:disable', run: () => api<{ job: LivetvJob; wanted: boolean }>('/api/admin/livetv/disable', { method: 'POST', body: e.detail }), error: false });
     if (r.ok && r.value && s) {
@@ -137,7 +144,7 @@
     {:else if tab === 'groups'}<GroupsTab />
     {:else if tab === 'guide'}<GuideTab />
     {:else if tab === 'recordings'}<RecordingsTab />
-    {:else if tab === 'settings'}<SettingsTab />
+    {:else if tab === 'settings'}<SettingsTab {s} on:saved={gpuSaved} />
     {:else}<StatusTab {s} stopping={ph === 'stopping'} on:off={(e) => { offTrigger = e.detail; offOpen = true; }} />{/if}
   </div>
 {:else}

@@ -108,3 +108,5 @@ d621dd5eec11ab8f5215e2ed87e92b8790c67846:livetv/test/fetch-routes.test.ts:generi
 # the shared test fixture INTERNAL_SECRET (backend/test/helpers.ts cfg), copied into installed-build and redeploy tests before they read it from cfg; not a secret
 cb2e224d2e75360cc69b8dae35890adde7793fe3:backend/test/installed.test.ts:generic-api-key:11
 cb2e224d2e75360cc69b8dae35890adde7793fe3:backend/test/redeploy.test.ts:generic-api-key:15
+# the shared test fixture INTERNAL_SECRET, in the first commit of the Live TV GPU switch's backend test before it read it from cfg; not a secret
+8a5859caaffb8a10ead85b5679b5c67ed8a19d50:backend/test/livetv-gpu.test.ts:generic-api-key:10

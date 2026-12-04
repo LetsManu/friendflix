@@ -253,7 +253,14 @@ test.describe('admin: Live-TV, enabling and disabling (desktop)', () => {
     test('GPU advice: the five lines, only when the backend has advice', async ({ page, api }) => {
       api.admin.livetv.advice = { level: 'warn', key: 'needsRenderGid' };
       await page.goto('/admin/livetv?tab=status');
-      await expect(page.getByText('Live-TV sieht die Grafikeinheit, darf sie aber nicht benutzen: RENDER_GID in der .env setzen.')).toBeVisible();
+      // the way is the switch (Einstellungen → Grafikeinheit für Live-TV), never RENDER_GID in the .env
+      await expect(page.getByText('Live-TV sieht die Grafikeinheit, darf sie aber nicht benutzen.', { exact: false })).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Einstellungen → Grafikeinheit für Live-TV' })).toHaveAttribute('href', '/admin/livetv?tab=settings&setting=LIVETV_GPU');
+      await expect(page.getByText('RENDER_GID', { exact: false })).toHaveCount(0);
+      await page.getByRole('link', { name: 'Einstellungen → Grafikeinheit für Live-TV' }).click();
+      await expect(page.locator('#setting-LIVETV_GPU')).toHaveAttribute('data-flash', 'static');
+      await expect(page).toHaveURL(/\/admin\/livetv\?tab=settings$/);
+      await page.goto('/admin/livetv?tab=status');
       api.admin.livetv.advice = { level: 'ok', key: 'both', driver: 'iHD' };
       await page.reload();
       await expect(page.getByText('Grafikeinheit: iHD · auch für Live-TV aktiv.')).toBeVisible();

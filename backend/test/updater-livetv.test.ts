@@ -147,16 +147,16 @@ describe('an updater from before livetv (1b review I3)', () => {
 });
 
 describe('status: livetv', () => {
-  it('parses the livetv field and the three livetv job actions', () => {
+  it('parses the livetv field and the four livetv job actions', () => {
     expect(parseStatus({ channel: 'stable' })!.livetv).toBeNull(); // an updater from before livetv
-    expect(parseStatus({ channel: 'stable', livetv: { state: 'enabled', container: 'running', error: null } })!.livetv).toEqual({ state: 'enabled', container: 'running', error: null });
-    expect(parseStatus({ channel: 'stable', livetv: { state: 'disabled', container: null, error: 'unhealthy' } })!.livetv).toEqual({ state: 'disabled', container: null, error: 'unhealthy' });
+    expect(parseStatus({ channel: 'stable', livetv: { state: 'enabled', container: 'running', error: null } })!.livetv).toEqual({ state: 'enabled', container: 'running', error: null , gpu: null });
+    expect(parseStatus({ channel: 'stable', livetv: { state: 'disabled', container: null, error: 'unhealthy' } })!.livetv).toEqual({ state: 'disabled', container: null, error: 'unhealthy' , gpu: null });
     for (const e of ['pull_failed', 'unexpected_image', 'config_mismatch', 'compose_config', 'compose_outdated', 'verify_failed', 'restart_failed']) expect(parseStatus({ channel: 'stable', livetv: { state: 'disabled', error: e } })!.livetv?.error).toBe(e);
     // disabled by a job that could not stop the container (the updater stops it on its next job)
-    expect(parseStatus({ channel: 'stable', livetv: { state: 'stop_failed', container: 'running', error: 'unhealthy' } })!.livetv).toEqual({ state: 'stop_failed', container: 'running', error: 'unhealthy' });
-    expect(parseStatus({ channel: 'stable', livetv: { state: '<b>', container: 'paused', error: 'token ghp_x' } })!.livetv).toEqual({ state: 'absent', container: null, error: null });
+    expect(parseStatus({ channel: 'stable', livetv: { state: 'stop_failed', container: 'running', error: 'unhealthy' } })!.livetv).toEqual({ state: 'stop_failed', container: 'running', error: 'unhealthy' , gpu: null });
+    expect(parseStatus({ channel: 'stable', livetv: { state: '<b>', container: 'paused', error: 'token ghp_x' } })!.livetv).toEqual({ state: 'absent', container: null, error: null , gpu: null });
     expect(parseStatus({ channel: 'stable', livetv: 'enabled' })!.livetv).toBeNull();
-    for (const a of ['livetv-enable', 'livetv-disable', 'livetv-remove']) {
+    for (const a of ['livetv-enable', 'livetv-disable', 'livetv-remove', 'livetv-gpu']) {
       expect(parseStatus({ channel: 'stable', job: { ...job(a), state: 'failed', error: 'health_timeout' } })!.job).toMatchObject({ action: a, error: 'health_timeout' });
     }
     expect(parseStatus({ channel: 'stable', job: job('livetv') })!.job).toBeNull();
