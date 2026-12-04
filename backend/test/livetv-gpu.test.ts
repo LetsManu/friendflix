@@ -4,10 +4,10 @@ import { createHash, createHmac } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { parseLivetvGpu, parseStatus } from '../src/updater.js';
-import { ADMIN, makeEnv, type TestEnv } from './helpers.js';
+import { ADMIN, cfg as testCfg, makeEnv, type TestEnv } from './helpers.js';
 
 // The graphics unit of Live TV as a switch (Admin → Live-TV → Einstellungen): the backend's two routes and what it reads from the updater.
-const SECRET = 'internal-secret-123456';
+const SECRET = testCfg.INTERNAL_SECRET;
 const JOB_ID = '0fedcba987654321';
 const GPU = { mode: 'off', chosen: false, applied: null, manual: null, error: null };
 const fake = {
