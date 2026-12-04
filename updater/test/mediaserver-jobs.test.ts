@@ -472,6 +472,38 @@ describe('start, stop, restart, update', () => {
     expect(c.running).toBe(false);
   });
 
+  it('a tampered container names the differing setting once in the job log and on stdout, never its value', async () => {
+    const w = world();
+    const c = w.existing(SPEC, ferroPin(), 'v1.5.1', { run: false, host: { RestartPolicy: { Name: 'on-failure', MaximumRetryCount: 0 } } });
+    const lines = (): string[] => w.updater.log.tail(500).filter((l) => l.includes('outside FriendFlix'));
+    const printed = (): string[] => w.printed.filter((l) => l.includes('outside FriendFlix'));
+    expect(await w.run({ op: 'start' })).toMatchObject({ state: 'failed', error: 'managed_tampered' });
+    expect(lines()).toHaveLength(1);
+    expect(lines()[0]).toContain(`media managed_tampered: HostConfig.RestartPolicy was changed outside FriendFlix (container ${N.container})`);
+    expect(printed()).toEqual([expect.stringMatching(/^FriendFlix media managed_tampered: HostConfig\.RestartPolicy /)]);
+    expect([...lines(), ...printed()].join('\n')).not.toMatch(/on-failure/);
+    // the same key on the same container again (status, supervisor, the next job): no new line
+    expect(await w.run({ op: 'start' })).toMatchObject({ state: 'failed', error: 'managed_tampered' });
+    await expect(w.jobs.guardInspect((await w.deps.engine.inspectContainer(N.container))!, PROJECT, SPEC.gpu)).rejects.toThrow('managed_tampered');
+    expect(lines()).toHaveLength(1);
+    expect(printed()).toHaveLength(1);
+    // another key is logged
+    c.host = { PortBindings: { '8096/tcp': [{ HostIp: '', HostPort: '8096' }] } };
+    expect(await w.run({ op: 'start' })).toMatchObject({ state: 'failed', error: 'managed_tampered' });
+    expect(lines()).toHaveLength(2);
+    expect(lines()[1]).toContain('media managed_tampered: HostConfig.PortBindings');
+    expect(printed()).toHaveLength(2);
+    // back to the first key: already logged for this container, no new line
+    c.host = { RestartPolicy: { Name: 'on-failure', MaximumRetryCount: 0 } };
+    expect(await w.run({ op: 'start' })).toMatchObject({ state: 'failed', error: 'managed_tampered' });
+    expect(lines()).toHaveLength(2);
+    // restart policy always (set by a NAS's Docker app) is accepted: the server starts
+    c.host = { RestartPolicy: { Name: 'always', MaximumRetryCount: 0 } };
+    expect(await w.run({ op: 'start' })).toMatchObject({ state: 'succeeded' });
+    expect(c.running).toBe(true);
+    expect(lines()).toHaveLength(2);
+  });
+
   it('start of a missing container recreates it', async () => {
     const w = world();
     const c = w.existing(SPEC, ferroPin(), 'v1.5.1', { run: false });
