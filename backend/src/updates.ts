@@ -326,6 +326,7 @@ export async function portainerStackVars(ctx: Ctx, names: readonly string[]): Pr
  * A Portainer redeploy that changes only stack variables (the livetv graphics unit, updater.ts setLivetvGpu), through the API: the
  * stack env with exactly `vars` changed, everything else (FF_TAG too) sent back as it is, no image pulled. The caller audits the start
  * and the result itself (`audit.action`); a refusal that only comes after "started" is audited here as `{...audit.meta, outcome}`.
+ * It holds the single redeploy slot only until Portainer answers (no redeploy record: envRedeploy).
  */
 export interface EnvRedeploy { vars: EnvChange; audit: { action: string; meta: Record<string, unknown> } }
 
@@ -333,8 +334,8 @@ export interface EnvRedeploy { vars: EnvChange; audit: { action: string; meta: R
  * The Portainer redeploy, audited twice: system.update before the call (from/to, the mode; it survives Portainer recreating
  * this backend mid-call) and system.update_result after it (started, or failed with error/step/status/code, never the URL).
  * `actor` null = the automatic update. Used by Admin -> Update without the updater and by the updater path when the stack is
- * Portainer's (updater.ts startJob / autoUpdateTick). `opts.env`: a variables-only redeploy (EnvRedeploy) in the same single slot,
- * not an update (no system.update audit, no GitHub lookup).
+ * Portainer's (updater.ts startJob / autoUpdateTick). `opts.env`: a variables-only redeploy (EnvRedeploy, envRedeploy) in the same
+ * single slot, not an update (no record, no system.update audit, no GitHub lookup).
  */
 export async function redeployViaPortainer(ctx: Ctx, actor: string | null, mode: 'webhook' | 'api', info?: UpdateInfo, opts: { updater?: boolean; forced?: boolean; env?: EnvRedeploy } = {}): Promise<TriggerResult> {
   const envOnly = opts.env;
@@ -343,19 +344,18 @@ export async function redeployViaPortainer(ctx: Ctx, actor: string | null, mode:
   // one redeploy at a time, across backend instances: a second start while one runs is refused (busy), nothing is sent
   const id = await claimRedeploy(ctx);
   if (!id) return { ok: false, status: null, error: 'busy', step: mode === 'webhook' ? 'webhook' : 'stack' };
+  if (envOnly) return envRedeploy(ctx, actor, id, envOnly);
   const auto = actor ? {} : { auto: true };
-  let i: UpdateInfo | undefined;
+  let i: UpdateInfo;
   try {
-    if (!envOnly) {
-      i = info ?? await updateInfo(ctx);
-      await audit(ctx, actor, 'system.update', undefined, {
-        from: i.current.sha, to: i.latest?.sha ?? null, fromVersion: i.current.version, toVersion: i.release?.version ?? null, mode, tag: channelTag(ctx.cfg.UPDATE_CHANNEL, ctx.cfg.UPDATE_VERSION), ...auto, ...(opts.forced ? { forced: true } : {}),
-      });
-    }
+    i = info ?? await updateInfo(ctx);
+    await audit(ctx, actor, 'system.update', undefined, {
+      from: i.current.sha, to: i.latest?.sha ?? null, fromVersion: i.current.version, toVersion: i.release?.version ?? null, mode, tag: channelTag(ctx.cfg.UPDATE_CHANNEL, ctx.cfg.UPDATE_VERSION), ...auto, ...(opts.forced ? { forced: true } : {}),
+    });
     if (!(await beginRedeploy(ctx, id, mode, channelTag(ctx.cfg.UPDATE_CHANNEL, ctx.cfg.UPDATE_VERSION), opts.updater === true, Date.now(), 3_000, opts.forced === true))) {
       // not recorded (the store or its mutex not available): nothing is sent, the page could not follow it
       await abandonRedeploy(ctx, id);
-      if (!envOnly) await audit(ctx, actor, 'system.update_result', undefined, { mode, toVersion: i?.release?.version ?? null, ...auto, result: 'failed', error: 'unavailable' });
+      await audit(ctx, actor, 'system.update_result', undefined, { mode, toVersion: i.release?.version ?? null, ...auto, result: 'failed', error: 'unavailable' });
       return { ok: false, status: null, error: 'unavailable', step: mode === 'webhook' ? 'webhook' : 'stack' };
     }
   } catch (e) {
@@ -371,19 +371,38 @@ export async function redeployViaPortainer(ctx: Ctx, actor: string | null, mode:
     const step = !a.ok && a.deploy ? 'deploy' : 'redeploy';
     const error = !a.ok && mode === 'webhook' && a.status === 404 ? 'webhook_gone' : 'portainer';
     void settleRedeploy(ctx, id, a.ok ? { ok: true, sync: a.sync } : { ok: false, error, step, status: a.status })
-      .then(() => {
-        if (a.ok) return undefined;
-        if (envOnly) return audit(ctx, actor, envOnly.audit.action, undefined, { ...envOnly.audit.meta, outcome: error });
-        return audit(ctx, actor, 'system.update_result', undefined, { mode, ...auto, result: 'failed', late: true, error, step, status: a.status });
-      })
+      .then(() => (a.ok ? undefined : audit(ctx, actor, 'system.update_result', undefined, { mode, ...auto, result: 'failed', late: true, error, step, status: a.status })))
       .catch(() => undefined);
   };
-  const r = await triggerUpdate(ctx, mode, late, envOnly?.vars);
+  const r = await triggerUpdate(ctx, mode, late);
   if (!r.ok || !r.pending) await settleRedeploy(ctx, id, r.ok ? { ok: true, sync: r.sync === true } : r).catch(() => undefined);
-  if (envOnly) return r;
   await audit(ctx, actor, 'system.update_result', undefined, {
-    mode, toVersion: i?.release?.version ?? null, ...auto,
+    mode, toVersion: i.release?.version ?? null, ...auto,
     ...(r.ok ? { result: 'started' } : { result: 'failed', error: r.error, step: r.step, status: r.status, ...(r.code ? { code: r.code } : {}) }),
   });
+  return r;
+}
+
+/**
+ * The variables-only redeploy (EnvRedeploy) in the claimed slot `id`: only the claim, never a redeploy record (Admin -> Update and the
+ * Systemcheck follow updates, and judge backend, gateway and web, which a switch does not recreate). The slot is given back on
+ * Portainer's answer, whatever its stack status, or runs out by itself (two minutes) while the answer is still pending; a refusal that
+ * only comes after "started" is audited as the caller's action.
+ */
+async function envRedeploy(ctx: Ctx, actor: string | null, id: string, e: EnvRedeploy): Promise<TriggerResult> {
+  const late = (a: LateAnswer) => {
+    void abandonRedeploy(ctx, id);
+    // no answer, or a proxy in front of Portainer giving up, is not Portainer's verdict; a 2xx whose stack is in error is
+    if (a.ok || (!a.deploy && (a.status === null || a.status >= 502))) return;
+    void audit(ctx, actor, e.audit.action, undefined, { ...e.audit.meta, outcome: 'portainer' }).catch(() => undefined);
+  };
+  let r: TriggerResult;
+  try {
+    r = await triggerUpdate(ctx, 'api', late, e.vars);
+  } catch (err) {
+    await abandonRedeploy(ctx, id);
+    throw err;
+  }
+  if (!r.ok || !r.pending) await abandonRedeploy(ctx, id);
   return r;
 }

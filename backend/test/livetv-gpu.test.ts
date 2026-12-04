@@ -4,7 +4,7 @@ import { createHash, createHmac } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { gpuLines, gpuVars, portainerGpu, renderGid } from '../src/livetv/gpu.js';
-import { REDEPLOY_KEY, REDEPLOY_LOCK } from '../src/redeploy.js';
+import { REDEPLOY_KEY, REDEPLOY_LOCK, lastRedeployFailed } from '../src/redeploy.js';
 import { parseLivetvGpu, parseStatus } from '../src/updater.js';
 import { ADMIN, cfg as testCfg, makeEnv, type TestEnv } from './helpers.js';
 
@@ -32,9 +32,10 @@ const API = { PORTAINER_URL: 'https://portainer.example.com/', PORTAINER_API_KEY
 const ENV0 = [{ name: 'BIND_ADDR', value: '192.0.2.10' }, { name: 'FF_TAG', value: '4.0.0' }, { name: 'LIVETV_RENDER_GID', value: '44' }, { name: 'DB_PASSWORD', value: P_SECRET }];
 const portainer = {
   stack: { Id: 7, EndpointId: 2, Env: ENV0, GitConfig: { ReferenceName: 'refs/heads/main' } } as Record<string, unknown>,
-  readStatus: 200, putStatus: 200,
+  /** putStack: the stack status the redeploy answers with (1 active, 3 deploying as Portainer 2.36+ answers, 4 error) */
+  readStatus: 200, putStatus: 200, putStack: 1,
   calls: [] as Array<{ method: string; url: string; key: string | undefined; redirect: RequestRedirect | undefined; body: any }>,
-  reset() { Object.assign(this, { stack: { Id: 7, EndpointId: 2, Env: ENV0, GitConfig: { ReferenceName: 'refs/heads/main' } }, readStatus: 200, putStatus: 200, calls: [] }); },
+  reset() { Object.assign(this, { stack: { Id: 7, EndpointId: 2, Env: ENV0, GitConfig: { ReferenceName: 'refs/heads/main' } }, readStatus: 200, putStatus: 200, putStack: 1, calls: [] }); },
 };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
 const job = { id: JOB_ID, action: 'livetv-gpu', state: 'running', step: 'pull', from: null, to: 'latest', steps: { pull: 'running', verify: 'pending', restart: 'pending', health: 'pending', rollback: 'skipped' },
@@ -46,7 +47,7 @@ const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<
     portainer.calls.push({ method, url: String(input), key: ((init?.headers ?? {}) as Record<string, string>)['x-api-key'], redirect: init?.redirect, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined });
     if (method === 'GET' && u.pathname === '/api/stacks/7/file') return json({ StackFileContent: 'services: {}' });
     if (method === 'GET' && u.pathname === '/api/stacks/7') return portainer.readStatus === 200 ? json(portainer.stack) : json({ message: 'Unauthorized' }, portainer.readStatus);
-    if (method === 'PUT') return portainer.putStatus === 200 ? json({ ...portainer.stack, Status: 1 }) : json({ message: 'boom' }, portainer.putStatus);
+    if (method === 'PUT') return portainer.putStatus === 200 ? json({ ...portainer.stack, Status: portainer.putStack }) : json({ message: 'boom' }, portainer.putStatus);
     return json({}, 404);
   }
   if (u.host !== 'updater:7070') throw new TypeError('fetch failed');
@@ -246,10 +247,36 @@ describe('the switch in a Portainer stack (two stack variables instead of the up
       env: [{ name: 'BIND_ADDR', value: '192.0.2.10' }, { name: 'FF_TAG', value: '4.0.0' }, { name: 'LIVETV_RENDER_GID', value: '993' }, { name: 'DB_PASSWORD', value: P_SECRET },
         { name: 'LIVETV_GPU_DEVICE', value: '/dev/dri:/dev/dri' }],
     });
-    // audited as the switch with the mode and the outcome only (not as an update); the redeploy holds the single slot
+    // audited as the switch with the mode and the outcome only (not as an update); no update record, the slot free again on the answer
     expect(await audits('livetv.gpu')).toEqual([{ mode: 'dri', outcome: 'started' }]);
     expect([...await audits('system.update'), ...await audits('system.update_result')]).toEqual([]);
-    expect(JSON.parse((await env.kv.get(REDEPLOY_KEY))!)).toMatchObject({ mode: 'api', answer: 'ok' });
+    expect([await env.kv.get(REDEPLOY_KEY), await env.kv.get(REDEPLOY_LOCK)]).toEqual([null, null]);
+  });
+
+  it('the slot is held only until Portainer answers, whatever the stack status: a "deploying" answer (2.36+) and a second switch right away', async () => {
+    portainerStack(API);
+    portainer.putStack = 3;
+    await withApp(async (call) => {
+      expect((await call('POST', '/api/admin/livetv/gpu', { mode: 'dri' })).statusCode).toBe(202);
+      expect(await env.kv.get(REDEPLOY_LOCK)).toBeNull();
+      const again = await call('POST', '/api/admin/livetv/gpu', { mode: 'off' });
+      expect([again.statusCode, again.json().redeploy]).toEqual([202, true]);
+    });
+    expect(puts().length).toBe(2);
+    expect(await env.kv.get(REDEPLOY_KEY)).toBeNull();
+    // Admin -> Update has nothing to follow
+    await withApp(async (call) => expect((await call('GET', '/api/admin/updater')).json().redeploy).toBeNull());
+  });
+
+  it('a refused GPU redeploy (a 4xx, or a stack in error) is no failed update: no record, lastRedeployFailed stays false, the slot free', async () => {
+    portainerStack(API);
+    portainer.putStatus = 409;
+    await withApp(async (call) => expect((await call('POST', '/api/admin/livetv/gpu', { mode: 'dri' })).json()).toEqual({ error: 'portainer', status: 409, step: 'redeploy' }));
+    portainer.putStatus = 200; portainer.putStack = 4;
+    await withApp(async (call) => expect((await call('POST', '/api/admin/livetv/gpu', { mode: 'dri' })).json()).toEqual({ error: 'portainer', status: null, step: 'deploy' }));
+    expect(await lastRedeployFailed(env.ctx)).toBe(false);
+    expect([await env.kv.get(REDEPLOY_KEY), await env.kv.get(REDEPLOY_LOCK)]).toEqual([null, null]);
+    expect(await audits('livetv.gpu')).toEqual([{ mode: 'dri', outcome: 'portainer' }, { mode: 'dri', outcome: 'portainer' }]);
   });
 
   it('API, web editor stack, off: both names removed, a stack without FF_TAG gets none; PUT /api/stacks/{id} with the stack file', async () => {
