@@ -4,6 +4,8 @@ All notable changes, grouped by what you notice. Each release has its own sectio
 
 ## [Unreleased]
 
+## [4.1.0] – Donut – 2026-12-04
+
 ### Admin
 - **Read a title in again from its detail page (*Neu einlesen*).** The managed media server has no dashboard of its own, so admins now find *Neu einlesen…* in the *⋯* menu of a film or series and a round button beside the season select for one season. Pick *Nach neuen und geänderten Dateien suchen* (new episodes, swapped or removed files), *Fehlende Metadaten suchen* or *Alle Metadaten und Bilder ersetzen* (asks first); the server does the rest in the background and a note says it can take a few minutes. Works with the managed server and with Jellyfin you run yourself; with Plex the entry stays hidden ([docs/mediaserver.md](docs/mediaserver.md#after-the-first-run)).
 - **The managed media server runs Ferrofin v1.5.2** (was v1.5.1): bug fixes, among them Live TV series timers that keep their recordings when a channel's id changes, transcodes that keep a restarted job's files, and existing `.nfo` files that are no longer rewritten when an item is edited. Its first start makes a few one-time repairs (old playlists, collections) after copying the database, and the next scan of a photo or TV library tidies a few entries (see [Ferrofin's upgrade notes](https://github.com/mangoleaf/ferrofin/blob/v1.5.2/docs/UPGRADING.md#152)). After the update, run the scheduled task *Refresh People* once in the server's dashboard or wait for its weekly run. The image now also carries 7-Zip with its RAR plugin (covers of `.cbr` comics), listed in its licence notice.
