@@ -225,7 +225,14 @@ function checkMounts(mounts: unknown, e: ManagedExpect): void {
   need(!media.some((a, i) => media.some((b, j) => i !== j && (a === b || b.startsWith(`${a}/`)))), 'HostConfig.Mounts.Target');
 }
 
-function checkHostConfig(hc: unknown, e: ManagedExpect): void {
+/**
+ * the restart policies a managed container may have: the template sets `unless-stopped`; on inspect `always` is tolerated too, since
+ * a NAS's own Docker app may switch to it (no wider reach, only a container stopped by hand also comes back after a reboot)
+ */
+const RESTART_CREATE = ['unless-stopped'];
+const RESTART_INSPECT = ['unless-stopped', 'always'];
+
+function checkHostConfig(hc: unknown, e: ManagedExpect, inspect: boolean): void {
   const h = obj(hc, 'HostConfig');
   onlyKeys(h, HOST_KEYS, 'HostConfig.');
   defaultSystemPaths(h);
@@ -246,15 +253,15 @@ function checkHostConfig(hc: unknown, e: ManagedExpect): void {
   checkGroups(h.GroupAdd, 5);
   const rp = obj(h.RestartPolicy, 'HostConfig.RestartPolicy');
   onlyKeys(rp, ['Name'], 'HostConfig.RestartPolicy.');
-  need(rp.Name === 'unless-stopped', 'HostConfig.RestartPolicy');
+  need(typeof rp.Name === 'string' && (inspect ? RESTART_INSPECT : RESTART_CREATE).includes(rp.Name), 'HostConfig.RestartPolicy');
   need(h.Init === true, 'HostConfig.Init');
   need(h.PidsLimit === 4096, 'HostConfig.PidsLimit');
   need(eq(h.LogConfig, { Type: 'json-file', Config: { 'max-size': '10m', 'max-file': '3' } }), 'HostConfig.LogConfig');
   need(unset(h.AutoRemove), 'HostConfig.AutoRemove');
 }
 
-/** the shared checks of a create body; `networking: false` when the networks are checked from an inspect instead */
-function checkManaged(body: unknown, e: ManagedExpect, networking: boolean): void {
+/** the shared checks of a create body; `inspect: true` when the networks are checked from an inspect instead */
+function checkManaged(body: unknown, e: ManagedExpect, inspect: boolean): void {
   const b = obj(body, 'body');
   checkProject(e.project);
   // only a Ferrofin is ever migrated, and every recorded target must pass the rule on its own
@@ -266,8 +273,8 @@ function checkManaged(body: unknown, e: ManagedExpect, networking: boolean): voi
   checkEnv(b.Env, e.kind, e.migrated !== undefined);
   checkLabels(b.Labels, e);
   need(b.StopTimeout === 30, 'StopTimeout');
-  checkHostConfig(b.HostConfig, e);
-  if (!networking) return;
+  checkHostConfig(b.HostConfig, e, inspect);
+  if (inspect) return;
   const nc = obj(b.NetworkingConfig, 'NetworkingConfig');
   onlyKeys(nc, ['EndpointsConfig'], 'NetworkingConfig.');
   const ep = obj(nc.EndpointsConfig, 'NetworkingConfig.EndpointsConfig');
@@ -280,7 +287,7 @@ function checkManaged(body: unknown, e: ManagedExpect, networking: boolean): voi
 
 /** a create body for the managed media server */
 export function assertManaged(body: unknown, e: ManagedExpect): void {
-  checkManaged(body, e, true);
+  checkManaged(body, e, false);
 }
 
 // Config keys of an inspect: what the template sets, what the image brings (checked below), what the engine reports as defaults.
@@ -313,7 +320,7 @@ export function assertManagedInspect(inspect: unknown, e: ManagedExpect & { gpu?
   const env = strings(c.Env) ? c.Env.filter((x) => !e.image.env.includes(x)) : c.Env;
   const labels = isObj(c.Labels) ? Object.fromEntries(Object.entries(c.Labels).filter(([k]) => !IMAGE_LABEL_PREFIXES.some((p) => k.startsWith(p)))) : c.Labels;
   const host = Object.fromEntries(Object.entries(h).filter(([k]) => !ENGINE_DEFAULTS.includes(k)));
-  checkManaged({ Hostname: c.Hostname, User: c.User, Image: c.Image, Env: env, Labels: labels, StopTimeout: c.StopTimeout, HostConfig: host }, e, false);
+  checkManaged({ Hostname: c.Hostname, User: c.User, Image: c.Image, Env: env, Labels: labels, StopTimeout: c.StopTimeout, HostConfig: host }, e, true);
 
   // 'host' is the engine default on cgroup v1 hosts
   need(h.CgroupnsMode === undefined || ['', 'private', 'host'].includes(h.CgroupnsMode as string), 'HostConfig.CgroupnsMode');

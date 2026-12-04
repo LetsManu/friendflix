@@ -38,7 +38,7 @@ WORKDIR /app
 # Alpine packages: same ruling as the other images (no blanket `apk upgrade`, minimum versions only for fixes the base lacks;
 # docs/reproducible-builds.md). docker-cli + docker-cli-compose run `compose pull/up` against the proxy, cosign verifies
 # the signatures. Not version-pinned (pins vanish from the Alpine mirrors): reproducible while Alpine has not shipped newer ones.
-RUN apk add --no-cache 'zlib>=1.3.2-r1' 'musl>=1.2.6-r3' 'musl-utils>=1.2.6-r3' 'libssl3>=3.5.10-r0' 'libcrypto3>=3.5.10-r0' docker-cli docker-cli-compose cosign \
+RUN apk add --no-cache 'zlib>=1.3.2-r1' 'musl>=1.2.6-r3' 'musl-utils>=1.2.6-r3' 'libssl3>=3.5.10-r0' 'libcrypto3>=3.5.10-r0' 'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32' docker-cli docker-cli-compose cosign \
   && rm -rf /var/log/apk.log /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg \
   && mkdir -p /state && chown node:node /state \
   && mkdir -p /backups && chmod 0777 /backups
