@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AdminSummary } from '../summary';
-import { enableMode, errorKey, gpuKey, jobRunning, livetvJob, navGuess, navShown, otherJobRunning, phase, rememberNav, settleAfter, settled, stopFailedShown, type LivetvAdminState } from './state';
+import {
+  detectedGpu, enableMode, errorKey, gpuKey, gpuLock, gpuPreselect, jobRunning, livetvJob, manualFile, navGuess, navShown, otherJobRunning, phase, rememberNav, settleAfter, settled,
+  stopFailedShown, type GpuHardware, type LivetvAdminState, type LivetvGpu,
+} from './state';
 
 const base = (): LivetvAdminState => ({
   installed: false, reachable: false, version: null, wanted: false, offerHidden: false,
-  updater: { available: true, stack: 'own', job: null, error: null, livetv: { state: 'absent', container: null, error: null } },
+  updater: { available: true, stack: 'own', job: null, error: null, livetv: { state: 'absent', container: null, error: null }, gpu: { mode: 'off', chosen: false, applied: null, manual: null, error: null } },
   envLine: 'COMPOSE_PROFILES=livetv', benchmark: null, gpu: { jellyfin: null, livetv: null, advice: null },
 });
 const withUpdater = (s: LivetvAdminState, u: Partial<LivetvAdminState['updater']>): LivetvAdminState => ({ ...s, updater: { ...s.updater, ...u } });
@@ -195,5 +198,45 @@ describe('navGuess', () => {
     vi.stubGlobal('localStorage', { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } });
     expect(navGuess()).toBe(true);
     expect(() => rememberNav(false)).not.toThrow();
+  });
+});
+
+describe('the graphics unit switch', () => {
+  const g = (o: Partial<LivetvGpu> = {}): LivetvGpu => ({ mode: 'off', chosen: false, applied: null, manual: null, error: null, ...o });
+  const hw = (dri: boolean, nvidia: boolean): GpuHardware => ({ dri: { found: dri, vendor: dri ? 'intel' : null }, nvidia });
+
+  it('never saved: the unit the host has is preselected (NVIDIA before a render node), else off', () => {
+    expect(gpuPreselect(g(), hw(true, false))).toBe('dri');
+    expect(gpuPreselect(g(), hw(true, true))).toBe('nvidia');
+    expect(gpuPreselect(g(), hw(false, false))).toBe('off');
+    expect(gpuPreselect(g(), null)).toBe('off');
+    expect(gpuPreselect(null, hw(true, false))).toBe('dri');
+    expect(gpuPreselect(null, null)).toBe('off');
+  });
+  it('a saved choice wins over the detection; a manual overlay over both', () => {
+    expect(gpuPreselect(g({ chosen: true, mode: 'off' }), hw(true, true))).toBe('off');
+    expect(gpuPreselect(g({ chosen: true, mode: 'dri' }), hw(false, true))).toBe('dri');
+    expect(gpuPreselect(g({ chosen: true, mode: 'off', manual: 'nvidia' }), hw(true, false))).toBe('nvidia');
+  });
+  it('detectedGpu marks what the host has', () => {
+    expect([detectedGpu(hw(true, false)), detectedGpu(hw(false, true)), detectedGpu(hw(true, true)), detectedGpu(hw(false, false)), detectedGpu(null)]).toEqual(['dri', 'nvidia', 'nvidia', null, null]);
+  });
+  it('gpuLock: a foreign stack, no updater, one from before the switch, a manual overlay; else usable', () => {
+    expect(gpuLock(base())).toBeNull();
+    expect(gpuLock(withUpdater(base(), { stack: 'foreign' }))).toBe('foreign');
+    expect(gpuLock(withUpdater(base(), { available: false, stack: null, gpu: null }))).toBe('noUpdater');
+    expect(gpuLock(withUpdater(base(), { gpu: null }))).toBe('outdated');
+    expect(gpuLock(withUpdater(base(), { gpu: g({ manual: 'dri' }) }))).toBe('manual');
+    expect([manualFile('dri'), manualFile('nvidia')]).toEqual(['compose.livetv-gpu.yaml', 'compose.livetv-nvidia.yaml']);
+  });
+  it('a livetv-gpu job keeps the area while livetv restarts, and waits for detection after it like an enable', () => {
+    const running = withUpdater(base(), { job: job({ action: 'livetv-gpu' }) });
+    expect(phase(running, null)).toBe('area');
+    const done = withUpdater(base(), { job: job({ action: 'livetv-gpu', state: 'succeeded', finishedAt: '2026-11-12T10:01:00Z' }) });
+    expect(settleAfter(livetvJob(done), false)).toBe('on');
+    expect(settleAfter(livetvJob(done), true)).toBeNull();
+    expect(phase(done, 'on')).toBe('area');
+    expect(phase({ ...done, wanted: true }, null)).toBe('wantedDown');
+    expect(errorKey('gpu_manual')).toBe('gpu_manual');
   });
 });

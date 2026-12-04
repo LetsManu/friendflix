@@ -36,7 +36,7 @@ export interface CheckLine {
   /** absent for a plain ok */
   cause?: CauseCode;
   fix?: FixCode;
-  /** a settings registry key; the web builds the link */
+  /** a settings registry key (or LIVETV_GPU, the Live-TV graphics unit switch: line.ts PAGE_SETTINGS); the web builds the link */
   settingKey?: string;
   /** the registry group of settingKey ('livetv' → the Live-TV settings tab) */
   settingGroup?: SettingGroup;

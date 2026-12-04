@@ -12,8 +12,23 @@ export type LivetvUpdaterState = 'absent' | 'disabled' | 'enabled' | 'stop_faile
 /** how the speed measurement started on enabling went (null: none) */
 export type EnableBenchmark = 'started' | 'busy' | 'running' | 'no_user' | 'unsupported' | 'error';
 export interface GpuAdvice { level: 'warn' | 'info' | 'ok'; key: 'needsOverlay' | 'needsRenderGid' | 'needsNvidia' | 'cpuOnly' | 'both'; driver?: string }
-/** an updater job: the livetv ones carry action livetv-enable / livetv-disable / livetv-remove */
+/** an updater job: the livetv ones carry action livetv-enable / livetv-disable / livetv-remove / livetv-gpu */
 export type LivetvJob = Omit<UpdaterJob, 'action'> & { action: string };
+
+/** the graphics unit of livetv: off, Intel / AMD (VA-API / QSV through /dev/dri), NVIDIA */
+export type GpuMode = 'off' | 'dri' | 'nvidia';
+export const GPU_MODES: readonly GpuMode[] = ['off', 'dri', 'nvidia'];
+/** why the chosen graphics unit is not used (the updater's code; adminLive.gpuSwitch.err.<code>) */
+export type GpuError = 'gpu_missing' | 'gpu_group' | 'nvidia_missing' | 'gpu_unusable' | 'overlay_invalid';
+/**
+ * the switch as the updater keeps it: the choice (`chosen` = an admin saved one), what livetv's last start got from the generated
+ * overlay, a manual overlay in the compose files (it wins: the switch is read-only), why the choice is not used
+ */
+export interface LivetvGpu { mode: GpuMode; chosen: boolean; applied: 'dri' | 'nvidia' | null; manual: 'dri' | 'nvidia' | null; error: GpuError | null }
+/** what the host has (GET /api/admin/livetv/gpu): a render node and its vendor, the NVIDIA runtime */
+export interface GpuHardware { dri: { found: boolean; vendor: 'intel' | 'amd' | 'other' | null }; nvidia: boolean }
+/** the settings key the Systemcheck's "Zur Einstellung" names for the switch (`#setting-LIVETV_GPU`) */
+export const GPU_SETTING = 'LIVETV_GPU';
 
 export interface LivetvAdminState {
   installed: boolean; reachable: boolean; version: string | null;
@@ -27,6 +42,8 @@ export interface LivetvAdminState {
     error: 'unauthorized' | 'invalid_answer' | null;
     /** null = an updater from before livetv */
     livetv: { state: LivetvUpdaterState; container: 'running' | 'exited' | null; error: string | null } | null;
+    /** the graphics unit switch; null = no updater, or one from before the switch */
+    gpu: LivetvGpu | null;
   };
   envLine: string;
   benchmark: EnableBenchmark | null;
@@ -75,7 +92,7 @@ export type Phase = 'area' | 'stopping' | 'working' | 'settling' | 'wantedDown' 
 export type Settle = 'on' | 'off' | null;
 export function settleAfter(j: LivetvJob | null, installed: boolean): Settle {
   if (!j || j.state !== 'succeeded' || !j.action.startsWith('livetv-')) return null;
-  if (j.action === 'livetv-enable') return installed ? null : 'on';
+  if (j.action === 'livetv-enable' || j.action === 'livetv-gpu') return installed ? null : 'on';
   return installed ? 'off' : null;
 }
 /** the wait is over once detection agrees with the job */
@@ -88,6 +105,8 @@ export const settled = (target: Settle, installed: boolean): boolean => target =
  */
 export function phase(s: LivetvAdminState, settle: Settle): Phase {
   if (s.installed) return settle === 'off' && !jobRunning(s) ? 'stopping' : 'area';
+  // a new graphics unit recreates a running livetv: the area (and the switch the admin is on) stays while it restarts
+  if (livetvJob(s)?.action === 'livetv-gpu' && (livetvRunning(s) || settle === 'on')) return 'area';
   if (livetvRunning(s)) return 'working';
   if (settle === 'on') return 'settling';
   // the backend keeps `wanted` once it accepted an enable, even when the job then failed or was rolled back: that is not "turned on"
@@ -105,7 +124,7 @@ export function phase(s: LivetvAdminState, settle: Settle): Phase {
  */
 export const foreignOn = (s: LivetvAdminState): boolean => s.updater.stack === 'foreign' && (s.updater.livetv?.container ?? null) !== null;
 
-const ERRORS = ['pull_failed', 'verify_failed', 'restart_failed', 'unhealthy', 'unexpected_image', 'config_mismatch', 'compose_config', 'updater_outdated', 'compose_outdated', 'network_missing', 'stop_failed', 'interrupted', 'no_target', 'updater_error', 'not_found', 'unauthorized', 'remove_failed', 'rollback_failed', 'no_updater', 'foreign_stack', 'busy', 'registry_failed', 'tag_failed'] as const;
+const ERRORS = ['pull_failed', 'verify_failed', 'restart_failed', 'unhealthy', 'unexpected_image', 'config_mismatch', 'compose_config', 'updater_outdated', 'compose_outdated', 'network_missing', 'stop_failed', 'interrupted', 'no_target', 'updater_error', 'not_found', 'unauthorized', 'remove_failed', 'rollback_failed', 'no_updater', 'foreign_stack', 'busy', 'registry_failed', 'tag_failed', 'gpu_manual'] as const;
 export type ErrorKey = (typeof ERRORS)[number] | 'generic';
 /** the message key (adminLive.err.<key>) of an updater / route code; an unknown code is "generic", never shown raw */
 export function errorKey(code: string | null | undefined): ErrorKey {
@@ -117,6 +136,32 @@ export function gpuKey(a: GpuAdvice | null): 'needsOverlay' | 'needsRenderGid' |
   if (!a) return null;
   return a.key === 'both' && !a.driver ? 'bothPlain' : a.key;
 }
+
+/**
+ * What the switch starts with: the saved choice, or (never saved) what the host has: NVIDIA when Docker has its runtime, else
+ * Intel / AMD when there is a render node, else off. A manual overlay shows what the compose file sets.
+ */
+export function gpuPreselect(g: LivetvGpu | null, hw: GpuHardware | null): GpuMode {
+  if (g?.manual) return g.manual;
+  if (g?.chosen) return g.mode;
+  return detectedGpu(hw) ?? g?.mode ?? 'off';
+}
+/** the graphics unit the host has (the "Erkannt" mark): NVIDIA before a render node; null = none found or not known */
+export const detectedGpu = (hw: GpuHardware | null): Exclude<GpuMode, 'off'> | null => (hw?.nvidia ? 'nvidia' : hw?.dri.found ? 'dri' : null);
+
+export type GpuLock = 'noUpdater' | 'foreign' | 'outdated' | 'manual' | null;
+/**
+ * why the switch cannot be used here (it shows read-only with that note): no own-stack updater (the manual compose file is the way, see
+ * the guide), a Portainer stack, an updater from before the switch, a manual overlay in the compose files (it wins)
+ */
+export function gpuLock(s: LivetvAdminState): GpuLock {
+  if (s.updater.stack === 'foreign') return 'foreign';
+  if (!s.updater.available) return 'noUpdater';
+  if (!s.updater.gpu) return 'outdated';
+  return s.updater.gpu.manual ? 'manual' : null;
+}
+/** the manual overlay's file name (the read-only note names it) */
+export const manualFile = (m: 'dri' | 'nvidia'): string => (m === 'nvidia' ? 'compose.livetv-nvidia.yaml' : 'compose.livetv-gpu.yaml');
 
 /** the steps worth listing for a livetv job: the ones that ran or will (an enable has no skipped rows, a disable only "restart") */
 export function livetvSteps(j: LivetvJob): Array<keyof LivetvJob['steps']> {

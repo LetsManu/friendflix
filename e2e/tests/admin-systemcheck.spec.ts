@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Manuel Weißböck
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { expect, test } from '../fixtures.js';
-import { result, syscheckHealthy, syscheckOk, syscheckTroubled, syscheckTroubledEncoder, syscheckWith } from '../mocks/syscheck.js';
+import { SERVER_IDS, result, syscheckHealthy, syscheckOk, syscheckTroubled, syscheckTroubledEncoder, syscheckWith, type MockLine } from '../mocks/syscheck.js';
 import { browserLinesHoldStill, gateSyscheck, listHoldsNothingBelow } from './syscheck-helpers.js';
 
 /** the catalogue in display order (backend/src/syscheck/types.ts CHECK_IDS) */
@@ -148,6 +148,33 @@ test.describe('Systemcheck on Admin → Status', () => {
     const row = page.locator('#setting-AUTHENTIK_API_TOKEN');
     await expect(row).toHaveAttribute('data-flash', 'static');
     await expect(row).toBeInViewport();
+  });
+
+  /** every Stage-1 line ok plus one Live-TV encoder line (syscheckWith keeps the Stage-1 ids only) */
+  const withEncoder = (l: MockLine) => result([...SERVER_IDS.map((id) => ({ id, status: 'ok' as const })), l]);
+
+  test('the Live-TV GPU warning leads to the switch ("Zur Einstellung"), never to a COMPOSE_FILE edit', async ({ page, api }) => {
+    Object.assign(api.admin.livetv, { installed: true, wanted: true, ltState: 'enabled' });
+    api.syscheck.result = withEncoder({ id: 'livetv.encoder', status: 'warning', cause: 'gpu_needs_overlay', fix: 'gpu_needs_overlay', settingKey: 'LIVETV_GPU', settingGroup: 'livetv', docs: 'livetv.md#gpu' });
+    await page.goto('/admin/status');
+    const line = page.locator('#systemcheck li[data-id="livetv.encoder"]');
+    await expect(line).toContainText('Der Medienserver nutzt die Grafikeinheit, Live-TV noch nicht');
+    await expect(line).toContainText('Unter Live-TV → Einstellungen die Grafikeinheit für Live-TV einschalten.');
+    await expect(line).not.toContainText('COMPOSE_FILE');
+    const link = line.getByRole('link', { name: 'Zur Einstellung' });
+    await expect(link).toHaveAttribute('href', '/admin/livetv?tab=settings&setting=LIVETV_GPU');
+    await link.click();
+    await expect(page).toHaveURL(/\/admin\/livetv\?tab=settings$/);
+    await expect(page.locator('#setting-LIVETV_GPU')).toHaveAttribute('data-flash', 'static');
+  });
+
+  test('the chosen Live-TV GPU that is not used: the updater\'s reason, and the way to the switch', async ({ page, api }) => {
+    api.syscheck.result = withEncoder({ id: 'livetv.encoder', status: 'warning', cause: 'gpu_switch_nvidia', fix: 'gpu_switch', settingKey: 'LIVETV_GPU', settingGroup: 'livetv', docs: 'livetv.md#gpu' });
+    await page.goto('/admin/status');
+    const line = page.locator('#systemcheck li[data-id="livetv.encoder"]');
+    await expect(line).toContainText('Für Live-TV ist NVIDIA gewählt, aber Docker hat kein NVIDIA Container Toolkit');
+    await expect(line).toContainText('Unter Live-TV → Einstellungen die Grafikeinheit prüfen und noch einmal übernehmen (siehe Anleitung).');
+    await expect(line.getByRole('link', { name: 'Zur Einstellung' })).toHaveAttribute('href', '/admin/livetv?tab=settings&setting=LIVETV_GPU');
   });
 
   test('a setting from the environment says so; docs open the guide in a new tab', async ({ page, api }) => {

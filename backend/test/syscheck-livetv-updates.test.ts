@@ -25,7 +25,9 @@ const fake = {
   updater: 'up' as 'up' | 'absent' | 'unauthorized',
   stack: 'own' as 'own' | 'foreign' | null,
   portainer: 200,
-  reset() { Object.assign(this, { livetv: 'down', readable: true, hwAccel: 'qsv', jfDown: false, updater: 'up', stack: 'own', portainer: 200 }); },
+  /** why the graphics unit chosen with the switch is not used (the updater's livetv.gpu.error); undefined = an updater without the switch */
+  gpuError: undefined as string | null | undefined,
+  reset() { Object.assign(this, { livetv: 'down', readable: true, hwAccel: 'qsv', jfDown: false, updater: 'up', stack: 'own', portainer: 200, gpuError: undefined }); },
 };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
 const fakeFetch = (async (input: RequestInfo | URL): Promise<Response> => {
@@ -44,7 +46,8 @@ const fakeFetch = (async (input: RequestInfo | URL): Promise<Response> => {
     if (fake.updater === 'absent') throw new TypeError('fetch failed');
     if (fake.updater === 'unauthorized') return json({ error: 'bad_signature' }, 401);
     return json({ updater: { version: '3.3.0', sha: null }, channel: 'stable', version: null, targetTag: 'latest', current: 'latest', previous: null, busy: false,
-      job: null, log: [], services: [], ...(fake.stack ? { stack: fake.stack } : {}) });
+      job: null, log: [], services: [], ...(fake.stack ? { stack: fake.stack } : {}),
+      ...(fake.gpuError !== undefined ? { livetv: { state: 'enabled', container: 'running', error: null, gpu: { mode: 'dri', chosen: true, applied: null, manual: null, error: fake.gpuError } } } : {}) });
   }
   if (u.host === 'portainer.example.com') {
     // an upstream that echoes the key it was sent: the answer must never carry it on
@@ -145,12 +148,32 @@ describe('Live TV lines', () => {
     expect(get(await run(), 'livetv.guides')).toMatchObject({ status: 'warning', cause: 'guides_failed', params: { n: 1 } });
   });
 
-  it('gpu advice needsRenderGid → livetv.encoder warning gpu_needs_render_gid settingKey LIVETV_ENCODER settingGroup livetv', async () => {
+  it('gpu advice needsRenderGid → livetv.encoder warning gpu_needs_render_gid; "Zur Einstellung" opens the graphics unit switch (LIVETV_GPU)', async () => {
     fake.readable = false;
     await livetvUp();
-    expect(get(await run(), 'livetv.encoder')).toMatchObject({
-      status: 'warning', cause: 'gpu_needs_render_gid', fix: 'gpu_needs_render_gid', settingKey: 'LIVETV_ENCODER', settingGroup: 'livetv', docs: 'livetv.md#gpu',
+    const l = get(await run(), 'livetv.encoder');
+    expect(l).toMatchObject({
+      status: 'warning', cause: 'gpu_needs_render_gid', fix: 'gpu_needs_render_gid', settingKey: 'LIVETV_GPU', settingGroup: 'livetv', docs: 'livetv.md#gpu',
     });
+    // the switch is no environment setting: never locked
+    expect(l.locked).toBeUndefined();
+  });
+
+  it('the chosen graphics unit is not used → livetv.encoder warning with the updater\'s reason, fix gpu_switch, LIVETV_GPU', async () => {
+    await livetvUp();
+    setCfg({ UPDATER_URL: 'http://updater:7070' });
+    for (const [error, cause] of [['gpu_missing', 'gpu_switch_missing'], ['gpu_group', 'gpu_switch_group'], ['nvidia_missing', 'gpu_switch_nvidia'], ['gpu_unusable', 'gpu_switch_unusable'], ['overlay_invalid', 'gpu_switch_invalid']] as const) {
+      fake.gpuError = error;
+      expect(get(await run(), 'livetv.encoder'), error).toMatchObject({ status: 'warning', cause, fix: 'gpu_switch', settingKey: 'LIVETV_GPU', settingGroup: 'livetv', docs: 'livetv.md#gpu' });
+    }
+    // used (no error), an unknown code, or no updater: the advice decides as before
+    for (const e of [null, 'something_else']) {
+      fake.gpuError = e;
+      expect(get(await run(), 'livetv.encoder').status, String(e)).toBe('ok');
+    }
+    fake.gpuError = 'gpu_missing';
+    setCfg({});
+    expect(get(await run(), 'livetv.encoder').status).toBe('ok');
   });
 });
 

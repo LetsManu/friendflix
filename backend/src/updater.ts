@@ -23,12 +23,24 @@ export const UPDATER_ACTIONS: readonly UpdateJobAction[] = ['update', 'rollback'
 /** the action of a job as the updater reports it */
 export const MEDIA_JOB_ACTIONS = ['mediaserver-apply', 'mediaserver-finish', 'mediaserver-start', 'mediaserver-stop', 'mediaserver-restart', 'mediaserver-update', 'mediaserver-hdr-test', 'mediaserver-backup', 'mediaserver-restore', 'mediaserver-remove', 'mediaserver-recover', 'mediaserver-migrate', 'mediaserver-source'] as const;
 export type MediaJobAction = (typeof MEDIA_JOB_ACTIONS)[number];
-export type UpdaterJobAction = UpdateJobAction | 'livetv-enable' | 'livetv-disable' | 'livetv-remove' | MediaJobAction;
-const JOB_ACTIONS: readonly UpdaterJobAction[] = [...UPDATER_ACTIONS, 'livetv-enable', 'livetv-disable', 'livetv-remove', ...MEDIA_JOB_ACTIONS];
+/** livetv-gpu: livetv recreated with the graphics unit chosen in Admin → Live-TV (updater/src/job.ts setLivetvGpu) */
+export type UpdaterJobAction = UpdateJobAction | 'livetv-enable' | 'livetv-disable' | 'livetv-remove' | 'livetv-gpu' | MediaJobAction;
+const JOB_ACTIONS: readonly UpdaterJobAction[] = [...UPDATER_ACTIONS, 'livetv-enable', 'livetv-disable', 'livetv-remove', 'livetv-gpu', ...MEDIA_JOB_ACTIONS];
 /** the optional livetv service: the body of POST /v1/livetv (the updater refuses anything else, updater/src/policy.ts parseLivetvBody) */
 export type LivetvOp = { op: 'enable' } | { op: 'disable' } | { op: 'remove'; data: boolean };
 const LIVETV_ERRORS = ['pull_failed', 'unexpected_image', 'config_mismatch', 'compose_config', 'compose_outdated', 'verify_failed', 'restart_failed', 'unhealthy'] as const;
 export type LivetvError = (typeof LIVETV_ERRORS)[number];
+/** the graphics unit of livetv (updater/src/livetvGpu.ts): off, Intel / AMD (/dev/dri), NVIDIA */
+export const LIVETV_GPU_MODES = ['off', 'dri', 'nvidia'] as const;
+export type LivetvGpuMode = (typeof LIVETV_GPU_MODES)[number];
+/** why the chosen graphics unit is not used (updater/src/livetvGpu.ts LIVETV_GPU_ERRORS) */
+export const LIVETV_GPU_ERRORS = ['gpu_missing', 'gpu_group', 'nvidia_missing', 'gpu_unusable', 'overlay_invalid'] as const;
+export type LivetvGpuError = (typeof LIVETV_GPU_ERRORS)[number];
+/**
+ * the livetv graphics unit as the updater reports it: the choice (chosen = the admin saved one), what livetv's last start got from
+ * the generated overlay, a manual overlay in the compose files that wins, and why the choice is not used
+ */
+export interface LivetvGpu { mode: LivetvGpuMode; chosen: boolean; applied: 'dri' | 'nvidia' | null; manual: 'dri' | 'nvidia' | null; error: LivetvGpuError | null }
 const STEP_NAMES = ['pull', 'verify', 'restart', 'health', 'rollback'] as const;
 const STEP_STATES = ['pending', 'running', 'ok', 'failed', 'skipped'] as const;
 /** the steps of a media job (updater/src/mediaserver/types.ts MEDIA_STEPS), also the media phase of an update job */
@@ -105,7 +117,7 @@ export interface UpdaterStatus {
    * container running / exited / none; error: why an update or rollback disabled it on its own (its image missing, not resolving
    * as expected or unverified for that build, it did not start or get healthy). null = an updater from before livetv.
    */
-  livetv: { state: 'enabled' | 'disabled' | 'absent' | 'stop_failed'; container: 'running' | 'exited' | null; error: LivetvError | null } | null;
+  livetv: { state: 'enabled' | 'disabled' | 'absent' | 'stop_failed'; container: 'running' | 'exited' | null; error: LivetvError | null; /** null = an updater from before the switch */ gpu: LivetvGpu | null } | null;
   /** the managed media server as the updater sees it (client.ts parseMediaStatus); null = an updater from before it */
   mediaserver: MediaStatus | null;
 }
@@ -181,7 +193,17 @@ export function parseStatus(raw: unknown): UpdaterStatus | null {
 function parseLivetv(raw: unknown): UpdaterStatus['livetv'] {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const l = raw as Record<string, unknown>;
-  return { state: pick(l.state, ['enabled', 'disabled', 'absent', 'stop_failed'] as const) ?? 'absent', container: pick(l.container, ['running', 'exited'] as const), error: pick(l.error, LIVETV_ERRORS) };
+  return { state: pick(l.state, ['enabled', 'disabled', 'absent', 'stop_failed'] as const) ?? 'absent', container: pick(l.container, ['running', 'exited'] as const), error: pick(l.error, LIVETV_ERRORS), gpu: parseLivetvGpu(l.gpu) };
+}
+
+/** the livetv graphics unit of a status or a switch answer; null when it is not one (an updater from before the switch) */
+export function parseLivetvGpu(raw: unknown): LivetvGpu | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const g = raw as Record<string, unknown>;
+  const mode = pick(g.mode, LIVETV_GPU_MODES);
+  if (!mode) return null;
+  const kinds = ['dri', 'nvidia'] as const;
+  return { mode, chosen: g.chosen === true, applied: pick(g.applied, kinds), manual: pick(g.manual, kinds), error: pick(g.error, LIVETV_GPU_ERRORS) };
 }
 
 export type Answer = { status: number; json: unknown } | null;
@@ -316,6 +338,37 @@ export async function startLivetvJob(ctx: Ctx, op: LivetvOp, actor: string, view
   await ctx.kv.set(`${PENDING}${job.job.id}`, JSON.stringify({ actor, action: 'livetv' satisfies UpdaterAction, op: op.op }), 7 * 86_400).catch(() => undefined);
   await audit(ctx, actor, 'system.updater_start', undefined, meta);
   return job;
+}
+
+export type GpuSwitchResult = { ok: true; job: UpdaterJob | null; gpu: LivetvGpu } | { ok: false; status: number; error: string };
+
+/**
+ * The graphics unit of livetv (Admin → Live-TV → Einstellungen) through the updater (POST /v1/livetv {op: 'gpu', mode}): stored there
+ * (the updater needs it at every start of livetv, also after its own restart), and while livetv is enabled a `livetv-gpu` job recreates
+ * it (audited like startLivetvJob). A foreign stack and an updater from before the switch are refused up front; a manual overlay in
+ * the compose files answers `gpu_manual`.
+ */
+export async function setLivetvGpu(ctx: Ctx, mode: LivetvGpuMode, actor: string, view?: UpdaterView): Promise<GpuSwitchResult> {
+  if (!(LIVETV_GPU_MODES as readonly string[]).includes(mode)) return { ok: false, status: 400, error: 'invalid' };
+  const pre = view ?? await updaterView(ctx);
+  if (!pre.present) return { ok: false, status: 409, error: 'no_updater' };
+  if (!('status' in pre)) return { ok: false, status: 502, error: pre.error === 'unauthorized' ? 'unauthorized' : 'updater_error' };
+  if (portainerStack(ctx, pre.status)) return { ok: false, status: 409, error: 'foreign_stack' };
+  if (!pre.status.livetv?.gpu) return { ok: false, status: 409, error: 'updater_outdated' };
+  const r = await updaterCall(ctx, 'POST', '/v1/livetv', JSON.stringify({ op: 'gpu', mode }));
+  if (!r) return { ok: false, status: 409, error: 'no_updater' };
+  if (r.status === 404) return { ok: false, status: 409, error: 'updater_outdated' };
+  const gpu = parseLivetvGpu((r.json as { gpu?: unknown } | null)?.gpu);
+  if (r.status === 200 && gpu) return { ok: true, job: null, gpu };
+  if (r.status === 202 && gpu) {
+    const job = startedJob(r, 'livetv-gpu');
+    if (!job.ok) return job;
+    await ctx.kv.set(`${PENDING}${job.job.id}`, JSON.stringify({ actor, action: 'livetv' satisfies UpdaterAction, op: 'gpu' }), 7 * 86_400).catch(() => undefined);
+    await audit(ctx, actor, 'system.updater_start', undefined, { action: 'livetv-gpu', mode, from: job.job.from, to: job.job.to });
+    return { ok: true, job: job.job, gpu };
+  }
+  const err = short((r.json as { error?: unknown } | null)?.error, /^[a-z_]{1,40}$/) || 'updater_error';
+  return { ok: false, status: r.status === 409 || r.status === 400 ? 409 : 502, error: err };
 }
 
 /**
