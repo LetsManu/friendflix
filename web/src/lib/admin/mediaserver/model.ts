@@ -8,7 +8,7 @@
  * Svelte components only render what these say.
  */
 import { hasKey, tr, trDynamic } from '#lib/i18n';
-import type { FolderInput, Kind, LibraryEntry, MediaBackup, MediaFolder, MediaManaged, MediaView, MoveCandidate, MoveJobStep, MovePhase, MoveScan, MoveScanRecord, MoveState, OfferReason, SetupStep } from './api';
+import type { FolderInput, Kind, LibraryEntry, MediaBackup, MediaFolder, MediaManaged, MediaView, MoveCandidate, MoveJobStep, MovePhase, MoveScan, MoveScanRecord, MoveState, MoveUser, OfferReason, SetupStep } from './api';
 
 export type Choice = Kind | 'external';
 export const CHOICES: readonly Choice[] = ['ferrofin', 'jellyfin', 'external'];
@@ -323,6 +323,16 @@ export function autoCandidate(cs: readonly MoveCandidate[]): MoveCandidate | nul
 export function scanFresh(rec: MoveScanRecord | null | undefined, source: string, now: number): boolean {
   const age = rec ? now - Date.parse(rec.at) : NaN;
   return rec?.state === 'done' && rec.source === source && Boolean(rec.result) && age >= 0 && age <= SCAN_REUSE_MS;
+}
+
+/**
+ * the summary's user line: the move runs as the source's own user, or (root, unknown) as the fallback with the hint that only the group
+ * can change afterwards (the data stays owned by the uid); null without one (an older backend)
+ */
+export function moveUserLine(u: MoveUser | null | undefined): string | null {
+  if (!u) return null;
+  // ids as written, never as a formatted number (1.000)
+  return tr(u.fromSource ? 'mediaserver.move.userSource' : 'mediaserver.move.userFallback', { uid: String(u.uid), gid: String(u.gid) });
 }
 
 /** the dead links' warning (linked profiles whose user was already deleted in Jellyfin), '' when there are none */

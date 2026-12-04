@@ -234,7 +234,7 @@ const dict: Translation<typeof de> = {
     check: 'Denetle',
     changeBase: 'Ana klasörü değiştir',
     rescan: 'Yeniden denetle',
-    row: { folders: 'Medya klasörleri', copy: 'Kopya', skipped: 'Taşınmayanlar', downtime: 'Kesinti', requests: 'İstek hizmeti', old: 'Eski Jellyfin', back: 'Geri dönüş' },
+    row: { folders: 'Medya klasörleri', copy: 'Kopya', skipped: 'Taşınmayanlar', downtime: 'Kesinti', user: 'Kullanıcı', requests: 'İstek hizmeti', old: 'Eski Jellyfin', back: 'Geri dönüş' },
     folders: '{list} → Ferrofin’de aynı',
     copy: '{size} (trickplay olmadan)',
     copyWith: '{size} (trickplay ile)',
@@ -246,6 +246,8 @@ const dict: Translation<typeof de> = {
     requests: 'Ferrofin’e geçirilir.',
     old: 'ardından durdurulur, geri dönüş için saklanır.',
     back: 'istediğin zaman tek tıkla. Ferrofin’de izlenenler orada kalır.',
+    userSource: 'Jellyfin’in gibi {uid}:{gid} kullanıcısıyla çalışır',
+    userFallback: '{uid}:{gid} kullanıcısıyla çalışır: Jellyfin’in root olarak ya da bilinmeyen bir kullanıcıyla çalışıyordu. Sonra izinler eksik olursa Admin’de “Kullanıcı” altında uygun grubu ayarla.',
     start: 'Taşı',
     steps: 'Taşıma adımları',
     step: {

@@ -240,8 +240,8 @@ it is only read, stopped for the last part of the copy and kept.
 **What the sheet shows before you start.** *Von Jellyfin umziehen* reads your Jellyfin (read-only) and shows: which container was
 found, its media folders and that they appear **at the same container path** in Ferrofin (`/movies` stays `/movies`, `/data/tv`
 stays `/data/tv`), the size of the copy and *Trickplay mitnehmen* with its extra size (off by default), what is not taken over, the
-expected downtime and what happens to the request service and to the old Jellyfin. The downtime is an upper bound (*bis zu etwa N
-Minuten*).
+expected downtime, the user Ferrofin runs as (below) and what happens to the request service and to the old Jellyfin. The downtime
+is an upper bound (*bis zu etwa N Minuten*).
 
 **What is copied.** The database, device list, playlists, collections, libraries (`root/default`), metadata and Jellyfin's settings
 files, with the owner set to the container user; trickplay only when you ticked it. The **copy**, never your Jellyfin, gets a few
@@ -250,6 +250,13 @@ local, Ferrofin's ffmpeg path, the transcode folder below `/cache`, hardware acc
 metadata and cache paths set back to the defaults. The job log lists each adjusted setting by name, never by value. The **NFO saver
 is switched off** on the copy (the media are read-only). **Plugins are not taken over**: Ferrofin does not run them; the sheet lists
 their names.
+
+**The user.** Ferrofin runs as the same user and group as your Jellyfin, so it reads your media exactly as Jellyfin did: the uid and gid
+of the official image's `user:` (for example `user: "1000:1001"` → *Läuft als Benutzer 1000:1001 wie dein Jellyfin*), or
+linuxserver's `PUID` and `PGID`. Only numbers count. A Jellyfin that ran as root (the official image without `user:`), with root's
+group, with a user name or with only a uid (Docker then picks the group from the image) is moved as the managed server's recorded
+user, else `1000:1000`: Ferrofin never runs as root. The sheet says so; if Ferrofin then lacks permissions, set the matching group
+under *Benutzer* afterwards (the uid stays: the copied data belong to it, `uid_mismatch`).
 
 **How it runs.** One confirmation, then a job with a step list (the step a failed move stopped in is marked):
 

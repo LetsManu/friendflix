@@ -47,6 +47,8 @@ const fake = {
   users: new Set<string>(),
   usersFail: null as number | null,
   userCalls: [] as Array<{ origin: string; id: string; token: string | null }>,
+  /** the user the sized scan reports the source runs as (undefined: an updater that reports none) */
+  scanUser: undefined as unknown,
 };
 const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const u = new URL(String(input));
@@ -83,7 +85,7 @@ const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit): Promise
     case 'logs': return j({ lines: ['x'.repeat(600), 7, 'ok'] });
     case 'migrate-scan': return j({ candidates: [{ id: CONTAINER, name: 'jellyfin', image: 'jellyfin/jellyfin:10.10.3', state: 'running', matches: true }],
       ...(body.source ? { scan: { source: { id: CONTAINER, name: 'jellyfin', image: 'jellyfin/jellyfin:10.10.3', version: '10.10.3' }, folders: [{ rel: 'Filme', target: '/movies', migrated: true }],
-        layout: 'official', bytes: 1000, trickplayBytes: 500, plugins: ['Fanart'], nfo: false } } : {}) });
+        layout: 'official', bytes: 1000, trickplayBytes: 500, plugins: ['Fanart'], nfo: false, ...(fake.scanUser !== undefined ? { user: fake.scanUser } : {}) } } : {}) });
     case 'migrate-abort': return j({ job: job('mediaserver-migrate') }, 202);
     case 'source-start': return j({ job: job('mediaserver-source') }, 202);
     default: return j({ job: job(`mediaserver-${body.op}`) }, 202);
@@ -92,7 +94,7 @@ const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit): Promise
 
 const ctxPatch = (c: TestEnv['ctx']) => { c.fetchImpl = fetchImpl; c.cfg = { ...c.cfg, UPDATER_URL: 'http://updater:7070', INTERNAL_SECRET: SECRET }; };
 const opBodies = (op: string) => fake.bodies.filter((b) => b.op === op);
-const resetFake = () => { Object.assign(fake, { media: media(), answer: {}, bodies: [], info: { Id: SERVER_ID, StartupWizardCompleted: true }, infoCalls: [], scanHold: null, onOp: null, users: new Set<string>(), usersFail: null, userCalls: [] }); };
+const resetFake = () => { Object.assign(fake, { media: media(), answer: {}, bodies: [], info: { Id: SERVER_ID, StartupWizardCompleted: true }, infoCalls: [], scanHold: null, onOp: null, users: new Set<string>(), usersFail: null, userCalls: [], scanUser: undefined }); };
 const FOLDERS = [{ rel: 'Filme', name: 'Filme', type: 'movies' }, { rel: 'Serien/Neu', name: 'Serien', type: 'tvshows' }];
 const applyBody = (extra: Record<string, unknown> = {}) => ({ kind: 'ferrofin', folders: FOLDERS, uid: 1000, gid: 1000, gpu: 'dri', mediaGid: null, egress: true, ...extra });
 
@@ -409,7 +411,7 @@ describe('admin routes', () => {
     it('move offered only for an external Jellyfin with linked ids', async () => {
       await linked();
       fake.media = { ...media(), source: { name: 'jellyfin', state: 'exited', version: '10.10.3' } };
-      expect(await moveView()).toEqual({ offered: true, reason: null, scan: null, state: null, migratedFrom: null, sourceState: 'exited', requestsWarning: false, requests: true });
+      expect(await moveView()).toEqual({ offered: true, reason: null, scan: null, user: null, state: null, migratedFrom: null, sourceState: 'exited', requestsWarning: false, requests: true });
       // the sheet names the request service only when one is set up
       await env.ctx.settings.save({ REQUESTS_URL: null, REQUESTS_API_KEY: null }, null);
       expect(await moveView()).toMatchObject({ requests: false });
@@ -564,7 +566,7 @@ describe('admin routes', () => {
       expect(r.json().job.action).toBe('mediaserver-migrate');
       const [sent] = opBodies('migrate');
       expect(Object.keys(sent!)).toEqual(['op', 'source', 'trickplay', 'gpu', 'uid', 'gid', 'tz', 'serverId']);
-      // the GPU as the detection proposes it (dri found), the user the scan ran as
+      // the GPU as the detection proposes it (dri found), the recorded user (the scan reports none of the source's)
       expect(sent).toMatchObject({ op: 'migrate', source: CONTAINER, trickplay: true, gpu: 'dri', uid: 1500, gid: 1500, serverId: SERVER_ID });
       expect(sent!.tz).toMatch(/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/);
       const m = await readManaged(env.pool);
@@ -584,6 +586,39 @@ describe('admin routes', () => {
       expect(again.statusCode).toBe(409);
       expect(again.json()).toEqual({ error: 'busy' });
       expect(opBodies('migrate')).toHaveLength(1);
+    });
+
+    it('the move runs as the user the source runs as; root or unknown falls back to the recorded user or 1000:1000, never 0', async () => {
+      await linked();
+      // the source's own user wins over a recorded one; the view names it for the sheet
+      fake.media = { ...media(), container: null, desired: { kind: 'ferrofin', folders: [], uid: 1500, gid: 1500, gpu: 'off', mediaGid: null, egress: true, run: false } };
+      fake.scanUser = { uid: 1000, gid: 1001 };
+      const moveAs = async () => {
+        await env.pool.query('delete from media_managed');
+        offset += 3 * 60_000;
+        admin = await env.login(ADMIN);
+        await reauth(admin);
+        await scanned();
+        const view = await moveView();
+        expect((await req(admin, 'POST', '/move', { source: CONTAINER, trickplay: false })).statusCode).toBe(202);
+        const sent = opBodies('migrate').at(-1)!;
+        return { view: view.user, sent: { uid: sent.uid, gid: sent.gid } };
+      };
+      expect(await moveAs()).toEqual({ view: { uid: 1000, gid: 1001, fromSource: true }, sent: { uid: 1000, gid: 1001 } });
+      // root (or a user the updater could not read): the recorded user, the sheet says so
+      fake.scanUser = null;
+      expect(await moveAs()).toEqual({ view: { uid: 1500, gid: 1500, fromSource: false }, sent: { uid: 1500, gid: 1500 } });
+      // an updater from before the user, or one that answers root anyway: never 0
+      for (const user of [undefined, { uid: 0, gid: 0 }, { uid: 1000, gid: 0 }]) {
+        fake.scanUser = user;
+        expect(await moveAs(), JSON.stringify(user)).toEqual({ view: { uid: 1500, gid: 1500, fromSource: false }, sent: { uid: 1500, gid: 1500 } });
+      }
+      // nothing recorded: 1000:1000
+      fake.media = { ...media(), container: null, desired: null };
+      expect(await moveAs()).toEqual({ view: { uid: 1000, gid: 1000, fromSource: false }, sent: { uid: 1000, gid: 1000 } });
+      // no done scan: no user in the view
+      await env.kv.del('media:move:scan');
+      expect((await moveView()).user).toBeNull();
     });
 
     describe('dead links: linked users the current Jellyfin no longer knows', () => {

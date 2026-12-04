@@ -236,7 +236,7 @@ export default {
     check: 'Prüfen',
     changeBase: 'Basisordner ändern',
     rescan: 'Nochmal prüfen',
-    row: { folders: 'Medienordner', copy: 'Kopie', skipped: 'Nicht übernommen', downtime: 'Ausfallzeit', requests: 'Wunsch-Dienst', old: 'Altes Jellyfin', back: 'Zurück' },
+    row: { folders: 'Medienordner', copy: 'Kopie', skipped: 'Nicht übernommen', downtime: 'Ausfallzeit', user: 'Benutzer', requests: 'Wunsch-Dienst', old: 'Altes Jellyfin', back: 'Zurück' },
     folders: '{list} → gleich in Ferrofin',
     copy: '{size} (ohne Trickplay)',
     copyWith: '{size} (mit Trickplay)',
@@ -248,6 +248,8 @@ export default {
     requests: 'wird auf Ferrofin umgestellt.',
     old: 'wird danach gestoppt, bleibt für den Rückweg erhalten.',
     back: 'jederzeit mit einem Klick. Was auf Ferrofin geschaut wird, bleibt dort.',
+    userSource: 'Läuft als Benutzer {uid}:{gid} wie dein Jellyfin',
+    userFallback: 'Läuft als Benutzer {uid}:{gid}: Dein Jellyfin lief als root oder mit unbekanntem Benutzer. Fehlen danach Rechte, stell in Admin unter „Benutzer“ die passende Gruppe ein.',
     start: 'Umziehen',
     steps: 'Schritte des Umzugs',
     step: {

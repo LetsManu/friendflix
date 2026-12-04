@@ -221,7 +221,8 @@ describe('signed calls', () => {
 describe('mediaScan', () => {
   const candidate = (over: Record<string, unknown> = {}) => ({ id: CONTAINER, name: 'jellyfin', image: 'lscr.io/linuxserver/jellyfin:10.10.3', state: 'running', matches: true, ...over });
   const scan = () => ({ source: { id: CONTAINER, name: 'jellyfin', image: 'jellyfin/jellyfin:10.10.3', version: '10.10.3' },
-    folders: [{ rel: '', target: '/media', migrated: true }], layout: 'official', bytes: 38_000, trickplayBytes: 12_000, plugins: ['Open Subtitles', 'Fanart'], nfo: true });
+    folders: [{ rel: '', target: '/media', migrated: true }], layout: 'official', bytes: 38_000, trickplayBytes: 12_000, plugins: ['Open Subtitles', 'Fanart'], nfo: true,
+    user: { uid: 1000, gid: 1001 } as { uid: number; gid: number } | null });
   const timeouts = () => vi.spyOn(AbortSignal, 'timeout');
 
   it('the candidate list: serverId sent, the answer checked field by field, a longer deadline', async () => {
@@ -249,6 +250,13 @@ describe('mediaScan', () => {
     expect(await mediaScan(env.ctx, CONTAINER, SERVER_ID)).toMatchObject({ ok: true, scan: null });
     fake.answer = { status: 200, json: { candidates: [candidate()], scan: { ...scan(), plugins: ['ok', 'a\nb', 7] } } };
     expect(((await mediaScan(env.ctx, CONTAINER, SERVER_ID)) as { scan: { plugins: string[] } }).scan.plugins).toEqual(['ok']);
+    // the source's user: both ids 1–65535, else none (root, the root group, an updater from before it); the scan stays
+    for (const user of [{ uid: 0, gid: 1000 }, { uid: 1000, gid: 0 }, { uid: 70_000, gid: 1000 }, { uid: '1000', gid: 1000 }, { uid: 1.5, gid: 1000 }, { uid: 1000 }, 'root', null, undefined]) {
+      fake.answer = { status: 200, json: { candidates: [candidate()], scan: { ...scan(), user } } };
+      expect(await mediaScan(env.ctx, CONTAINER, SERVER_ID), JSON.stringify(user)).toEqual({ ok: true, candidates: [candidate()], scan: { ...scan(), user: null } });
+    }
+    fake.answer = { status: 200, json: { candidates: [candidate()], scan: { ...scan(), user: { uid: 568, gid: 568, extra: 1 } } } };
+    expect(((await mediaScan(env.ctx, CONTAINER, SERVER_ID)) as { scan: { user: unknown } }).scan.user).toEqual({ uid: 568, gid: 568 });
     spy.mockRestore();
   });
 

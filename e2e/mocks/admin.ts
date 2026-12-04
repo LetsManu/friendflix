@@ -2276,6 +2276,8 @@ export interface MediaMock {
   listFail: { error: string; outside?: string[] } | null;
   /** the sized scan's result per source; `scanFail` refuses it; `scanReads` GETs it runs */
   scanResult: any;
+  /** the user the view names once the scan is done (backend moveUser: the source's own, or the fallback) */
+  moveUser: { uid: number; gid: number; fromSource: boolean } | null;
   scanFail: { error: string; outside?: string[] } | null;
   scanReads: number;
   /** the request service could not be pointed over (the move) / back (the way back) */
@@ -2315,7 +2317,7 @@ export function mediaMock(): MediaMock {
     job: null,
     logs: ['[10:00:01] [INF] Startup complete', '[10:00:02] [INF] GET /Items?api_key=… 200', '[10:00:03] [WRN] Slow request /System/Info'],
     libraries: [], refuse: null, calls: [], updater: null,
-    move: moveView(), candidates: [], listFail: null, scanResult: moveScan(), scanFail: null, scanReads: 1, moveRequestsWarning: false, backRequestsWarning: false, backFail: null,
+    move: moveView(), candidates: [], listFail: null, scanResult: moveScan(), moveUser: { uid: 1000, gid: 1001, fromSource: true }, scanFail: null, scanReads: 1, moveRequestsWarning: false, backRequestsWarning: false, backFail: null,
   };
 }
 /** FriendFlix on an external Jellyfin whose ids it depends on, the base confirmed: the move is offered, one candidate */
@@ -2360,6 +2362,7 @@ function advanceMove(ms: MediaMock): void {
   if (scan?.state === 'running' && --ms.scanReads <= 0) {
     mv.scan = ms.scanFail ? { ...scan, state: 'failed', error: ms.scanFail.error, outside: ms.scanFail.outside ?? [], refused: [], nested: [] }
       : { ...scan, state: 'done', result: { ...ms.scanResult, source: { ...ms.scanResult.source, id: scan.source } } };
+    if (mv.scan.state === 'done') mv.user = ms.moveUser;
   }
   const st = mv.state;
   if (st && st.abort && st.phase !== 'done' && st.phase !== 'failed') { mv.state = { ...st, phase: 'failed', error: 'move_aborted', abort: false, failedIn: st.phase }; mv.offered = true; return; }

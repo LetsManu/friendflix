@@ -40,7 +40,8 @@ export interface C { id: string; name: string; body: Obj; running: boolean; heal
 /** a mount as Docker's container inspect records it (`Mounts`) */
 export interface InspectMount { Type: string; Source: string; Destination: string; Name?: string; Driver?: string; RW?: boolean }
 /** a container FriendFlix did not create (an existing Jellyfin, anything else on the engine) */
-export interface Foreign { name: string; image: string; mounts: InspectMount[]; running?: boolean; labels?: Record<string, string>; imageId?: string }
+/** `user`/`env`: the container's Config.User and Config.Env (the user it runs as: the official image's `user:`, linuxserver's PUID/PGID) */
+export interface Foreign { name: string; image: string; mounts: InspectMount[]; running?: boolean; labels?: Record<string, string>; imageId?: string; user?: string; env?: string[] }
 /** what the scan helper answers for a source whose /config is this (bind path or volume name) */
 export const scanAnswer = (serverId: string): Obj => ({ layout: 'official', serverId, bytes: 5_000_000, trickplayBytes: 1_000_000, plugins: ['Open Subtitles'], nfo: false });
 export interface HelperCall { verb: string; args: string[]; mounts: Obj[]; user: string; limit?: number }
@@ -218,7 +219,8 @@ export function world(o: { facts?: Partial<EngineFacts>; ops?: Ops; state?: Part
   function foreign(x: Foreign): C {
     const id = (next++).toString(16).padStart(64, '0');
     const labels = x.labels ?? {};
-    const raw: Obj = { Image: x.imageId ?? `sha256:${'7'.repeat(64)}`, Config: { Image: x.image, Labels: labels }, HostConfig: {}, Mounts: x.mounts };
+    const conf: Obj = { Image: x.image, Labels: labels, ...(x.user !== undefined ? { User: x.user } : {}), ...(x.env ? { Env: x.env } : {}) };
+    const raw: Obj = { Image: x.imageId ?? `sha256:${'7'.repeat(64)}`, Config: conf, HostConfig: {}, Mounts: x.mounts };
     const c: C = { id, name: x.name, body: { Image: x.image, Labels: labels }, running: x.running !== false, health: null, networks: [], host: {}, raw };
     containers.set(id, c);
     return c;

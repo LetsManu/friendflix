@@ -234,7 +234,7 @@ const dict: Translation<typeof de> = {
     check: 'Vérifier',
     changeBase: 'Changer le dossier de base',
     rescan: 'Vérifier à nouveau',
-    row: { folders: 'Dossiers multimédias', copy: 'Copie', skipped: 'Non repris', downtime: 'Interruption', requests: 'Service de demandes', old: 'Ancien Jellyfin', back: 'Retour' },
+    row: { folders: 'Dossiers multimédias', copy: 'Copie', skipped: 'Non repris', downtime: 'Interruption', user: 'Utilisateur', requests: 'Service de demandes', old: 'Ancien Jellyfin', back: 'Retour' },
     folders: '{list} → identiques dans Ferrofin',
     copy: '{size} (sans trickplay)',
     copyWith: '{size} (avec trickplay)',
@@ -246,6 +246,8 @@ const dict: Translation<typeof de> = {
     requests: 'est basculé vers Ferrofin.',
     old: 'est arrêté ensuite et conservé pour le retour.',
     back: 'à tout moment en un clic. Ce qui est regardé sur Ferrofin y reste.',
+    userSource: 'S’exécute en tant qu’utilisateur {uid}:{gid}, comme votre Jellyfin',
+    userFallback: 'S’exécute en tant qu’utilisateur {uid}:{gid} : votre Jellyfin tournait en root ou avec un utilisateur inconnu. S’il manque des droits ensuite, réglez le groupe adapté dans Admin, sous « Utilisateur ».',
     start: 'Déménager',
     steps: 'Étapes du déménagement',
     step: {

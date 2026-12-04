@@ -9,7 +9,7 @@ import { audit } from '../audit.js';
 import type { Ctx } from '../ctx.js';
 import { addressOnly } from '../media/address.js';
 import { MediaSetupError } from '../media/types.js';
-import { BACKUP_ID, decodePassphrase, mediaDownload, mediaOp, mediaScan, mediaUpload, parseMediaStatus, startMediaJob, type MediaBackup, type MediaStatus } from '../mediaserver/client.js';
+import { BACKUP_ID, decodePassphrase, mediaDownload, mediaOp, mediaScan, mediaUpload, parseMediaStatus, startMediaJob, type MediaBackup, type MediaStatus, type MoveScan } from '../mediaserver/client.js';
 import { recordApplyFirstRun } from '../mediaserver/firstRun.js';
 import { ACTIVE_PHASES, backUnderWay, deadLinks, freshScan, readScan, scanRunning, startBack, startScan, SWITCHED_PHASES, withMoveLock, type MoveScanRecord } from '../mediaserver/move.js';
 import { libraryReferences, referenced } from '../mediaserver/references.js';
@@ -42,6 +42,11 @@ export type OfferReason = 'no_updater' | 'plex' | 'url_pinned' | 'ids_in_use' | 
  */
 export interface MoveView {
   offered: boolean; reason: OfferReason | null; scan: MoveScanRecord | null;
+  /**
+   * the user the move of the scanned source runs as (moveUser): its own (`fromSource`), else the recorded or the default one; null without
+   * a done scan
+   */
+  user: MoveUser | null;
   state: (Omit<MoveRecord, 'requestsWarning' | 'abortPending' | 'tries' | 'rounds' | 'repeat' | 'relinks' | 'requestsBack' | 'deadLinks'> & { step: MediaStep | null; abort: boolean; deadLinks: number }) | null;
   migratedFrom: MigratedFrom | null; sourceState: string | null; requestsWarning: boolean;
   /** a request service is set up in FriendFlix (the move points it at the new server; the sheet names it only then) */
@@ -78,8 +83,22 @@ const CONTROL = /\p{Cc}/u;
 const NAME = /^[^/\p{Cc}]+$/u;
 const RENDER_NODE = /^renderD[0-9]{1,4}$/;
 const CONTAINER_ID = /^[0-9a-f]{64}$/;
-/** the user a move runs as when the updater records none (the one its scan helpers ran as: updater/src/mediaserver/service.ts user()) */
+/** the user a move runs as when the source's is not known and the updater records none */
 const MOVE_USER = { uid: 1000, gid: 1000 };
+/** a uid or gid the moved server may run as: never root, never the root group (the updater refuses anything else: uid_unsupported) */
+const userId = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 65535;
+export interface MoveUser { uid: number; gid: number; fromSource: boolean }
+/**
+ * The user the moved server runs as (stage 2 "The move"): the one the source runs as (the scan's `user`: its files are readable for
+ * it), else the managed server's recorded user, else MOVE_USER. Never 0: a source that runs as root, or whose user is not knowable,
+ * falls back (the sheet says so; Admin's *Benutzer und Gruppe* changes it afterwards).
+ */
+export function moveUser(scan: MoveScan | null | undefined, status: MediaStatus | null): MoveUser {
+  const own = scan?.user;
+  if (own && userId(own.uid) && userId(own.gid)) return { uid: own.uid, gid: own.gid, fromSource: true };
+  const d = status?.desired;
+  return d && userId(d.uid) && userId(d.gid) ? { uid: d.uid, gid: d.gid, fromSource: false } : { ...MOVE_USER, fromSource: false };
+}
 const MAX_LINES = 500;
 const MAX_ENTRIES = 300;
 const PASSPHRASE_HEADER = 'x-ff-backup-passphrase';
@@ -146,7 +165,7 @@ async function moveOffer(ctx: Ctx, view: UpdaterView, managed: MediaManaged, sta
 function moveView(managed: MediaManaged, status: MediaStatus | null, offer: Pick<MoveView, 'offered' | 'reason'>, scan: MoveScanRecord | null, requests: boolean): MoveView {
   const rec = managed.move;
   return {
-    ...offer, scan,
+    ...offer, scan, user: scan?.state === 'done' && scan.result ? moveUser(scan.result, status) : null,
     state: rec ? {
       phase: rec.phase, error: rec.error, jobId: rec.jobId, startedAt: rec.startedAt, ...(rec.errorMeta ? { errorMeta: rec.errorMeta } : {}),
       ...(rec.back ? { back: rec.back } : {}), ...(rec.backError ? { backError: rec.backError } : {}),
@@ -536,14 +555,15 @@ function moveOps(ctx: Ctx) {
     },
   });
 
-  // the user is the one the scan ran as, the GPU the detection's proposal, the time zone the server's; one move at a time
+  // the user is the source's own (moveUser), the GPU the detection's proposal, the time zone the server's; one move at a time
   const move = op({
     body: S.move, reauth: () => true,
     run: async (b, reply, actor, req) => {
       const gate = await moveGate(ctx);
       if ('error' in gate) return reply.code(409).send({ error: gate.error });
       // the admin confirmed what a scan of this very container showed, a short while ago
-      if (!(await freshScan(ctx, b.source))) return reply.code(409).send({ error: 'scan_required' });
+      const scanned = await freshScan(ctx, b.source);
+      if (!scanned) return reply.code(409).send({ error: 'scan_required' });
       // the linked users this Jellyfin no longer knows (deleted there), asked while it still runs: its copy cannot have them, the move's
       // check reports them instead (mediaserver/move.ts deadLinks). A lookup that fails otherwise starts nothing
       const key = ctx.cfg.JELLYFIN_ADMIN_API_KEY;
@@ -554,7 +574,7 @@ function moveOps(ctx: Ctx) {
       }
       if (dead.length) req.log.warn({ deadLinks: dead.length }, 'media move: linked users unknown to the current Jellyfin');
       const gpu = await detectedGpu(ctx);
-      const user = gate.status?.desired ? { uid: gate.status.desired.uid, gid: gate.status.desired.gid } : MOVE_USER;
+      const user = moveUser(scanned, gate.status);
       const body = { op: 'migrate', source: b.source, trickplay: b.trickplay, gpu, uid: user.uid, gid: user.gid, tz: containerTz(), serverId: gate.serverId };
       // the move is recorded before its job is asked for (jobId null; the tick follows the updater's move without one), so a record
       // that cannot be written starts nothing, and a backend that stops between the start and the id still follows the copy. A move

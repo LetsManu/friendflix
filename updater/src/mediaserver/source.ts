@@ -23,7 +23,9 @@ const MAX_FOLDERS = 20;
 export interface Candidate { id: string; name: string; image: string; state: string }
 export type SourceConfig = RecordedSource['config'];
 export type Layout = 'official' | 'linuxserver';
-export interface ScanResult { source: RecordedSource; folders: Folder[]; bytes: number; trickplayBytes: number; plugins: string[]; nfo: boolean; layout: Layout }
+/** the user a source runs as (both 1–65535: never root, never the root group) */
+export interface SourceUser { uid: number; gid: number }
+export interface ScanResult { source: RecordedSource; folders: Folder[]; bytes: number; trickplayBytes: number; plugins: string[]; nfo: boolean; layout: Layout; user: SourceUser | null }
 export interface Mounts { config: SourceConfig | null; media: Folder[]; outside: string[]; refused: string[]; nested: string[] }
 
 /** a scan failure; container paths only: `outside` / `refused` for source_outside_base, `nested` for source_nested */
@@ -228,6 +230,33 @@ async function versionOf(engine: Engine, i: Obj): Promise<string | null> {
   return tag !== null && VERSION_RE.test(tag) ? tag : null;
 }
 
+/** a uid or gid as Docker takes it from a number: decimal, no sign, no leading zero, 1–65535 (0 is root: never taken over) */
+const NUMERIC_ID_RE = /^[1-9][0-9]{0,4}$/;
+const numericId = (v: string | undefined): number | null => (v !== undefined && NUMERIC_ID_RE.test(v) && Number(v) <= 65535 ? Number(v) : null);
+
+/**
+ * The user the source runs as (stage 2 "The move": the moved server runs as it): `Config.User` when it is `uid:gid`, both numeric
+ * (the official image, compose `user:`); without one, on the linuxserver layout, `PUID`/`PGID` from `Config.Env` (the image drops to
+ * them; the last of each counts). Null otherwise: no user (the official image runs as root), a bare uid (Docker runs it with the group
+ * of the image's passwd entry, else 0: not knowable here), a name (resolved in the image's passwd: not trusted), root or the root group.
+ */
+export function userOf(i: Obj, layout: Layout): SourceUser | null {
+  const conf = isObj(i.Config) ? i.Config : {};
+  const user = str(conf.User);
+  if (user !== '') {
+    const [u, g, ...rest] = user.split(':');
+    const uid = numericId(u), gid = numericId(g);
+    return rest.length === 0 && uid !== null && gid !== null ? { uid, gid } : null;
+  }
+  if (layout !== 'linuxserver') return null;
+  const env = new Map((Array.isArray(conf.Env) ? conf.Env : []).filter((e): e is string => typeof e === 'string').map((e) => {
+    const at = e.indexOf('=');
+    return [at < 0 ? e : e.slice(0, at), at < 0 ? undefined : e.slice(at + 1)] as const;
+  }));
+  const uid = numericId(env.get('PUID')), gid = numericId(env.get('PGID'));
+  return uid !== null && gid !== null ? { uid, gid } : null;
+}
+
 /** the server id in this container's /config (an id-only scan); null when it has none or cannot be scanned */
 export async function serverIdOf(deps: Pick<SourceDeps, 'scan'>, config: SourceConfig | null): Promise<string | null> {
   if (!config) return null;
@@ -255,7 +284,7 @@ export async function scanSource(deps: SourceDeps, id: string, expectServerId: s
     id, name: str(i.Name).replace(/^\//, ''), image: configImage(i), config, serverId: scan.serverId,
     version: await versionOf(deps.engine, i), at: new Date(deps.now()).toISOString(),
   };
-  return { source, folders: m.media, layout: scan.layout, bytes: scan.bytes, trickplayBytes: scan.trickplayBytes, plugins: scan.plugins, nfo: scan.nfo };
+  return { source, folders: m.media, layout: scan.layout, bytes: scan.bytes, trickplayBytes: scan.trickplayBytes, plugins: scan.plugins, nfo: scan.nfo, user: userOf(i, scan.layout) };
 }
 
 const sameConfig = (a: SourceConfig | null, b: SourceConfig): boolean => a !== null && a.type === b.type && a.source === b.source;

@@ -216,9 +216,13 @@ export async function startMediaJob(ctx: Ctx, body: Record<string, unknown>, act
 /** a Jellyfin container on the updater's engine; `matches`: its server id is the one FriendFlix uses (null: not scanned) */
 export interface MoveCandidate { id: string; name: string; image: string; state: string; matches: boolean | null }
 /** the chosen candidate scanned: its media folders as Ferrofin will see them, the copy's size, the plugins left behind, the NFO saver */
+/**
+ * `user`: the uid and gid the source runs as (updater/src/mediaserver/source.ts userOf: the official image's numeric `user:`, linuxserver's
+ * PUID/PGID), each 1–65535; null when it runs as root (or the root group), names its user, or the updater reports none
+ */
 export interface MoveScan {
   source: { id: string; name: string; image: string; version: string | null }; folders: MediaFolder[]; layout: 'official' | 'linuxserver';
-  bytes: number; trickplayBytes: number; plugins: string[]; nfo: boolean;
+  bytes: number; trickplayBytes: number; plugins: string[]; nfo: boolean; user: { uid: number; gid: number } | null;
 }
 /** a refused scan: its code, and the container paths (never host paths) the admin is shown for source_outside_base / source_nested */
 export interface MoveScanRefusal { ok: false; status: number; error: string; outside: string[]; refused: string[]; nested: string[] }
@@ -245,7 +249,9 @@ function scan(v: unknown): MoveScan | null {
   const layout = pick(v.layout, ['official', 'linuxserver'] as const);
   if (!sid || !name || !image || !layout || !size(v.bytes) || !size(v.trickplayBytes) || typeof v.nfo !== 'boolean') return null;
   const plugins = Array.isArray(v.plugins) ? v.plugins.filter((p): p is string => typeof p === 'string' && PLUGIN.test(p)).slice(0, 50) : [];
-  return { source: { id: sid, name, image, version: re(src.version, VERSION) }, folders: folders(v.folders), layout, bytes: v.bytes, trickplayBytes: v.trickplayBytes, plugins, nfo: v.nfo };
+  const u = objOf(v.user);
+  const user = id(u.uid) && id(u.gid) ? { uid: u.uid, gid: u.gid } : null;
+  return { source: { id: sid, name, image, version: re(src.version, VERSION) }, folders: folders(v.folders), layout, bytes: v.bytes, trickplayBytes: v.trickplayBytes, plugins, nfo: v.nfo, user };
 }
 
 /**

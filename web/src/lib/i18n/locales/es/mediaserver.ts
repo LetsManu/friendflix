@@ -234,7 +234,7 @@ const dict: Translation<typeof de> = {
     check: 'Comprobar',
     changeBase: 'Cambiar la carpeta base',
     rescan: 'Comprobar de nuevo',
-    row: { folders: 'Carpetas multimedia', copy: 'Copia', skipped: 'No se trasladan', downtime: 'Tiempo sin servicio', requests: 'Servicio de peticiones', old: 'Jellyfin antiguo', back: 'Volver' },
+    row: { folders: 'Carpetas multimedia', copy: 'Copia', skipped: 'No se trasladan', downtime: 'Tiempo sin servicio', user: 'Usuario', requests: 'Servicio de peticiones', old: 'Jellyfin antiguo', back: 'Volver' },
     folders: '{list} → igual en Ferrofin',
     copy: '{size} (sin trickplay)',
     copyWith: '{size} (con trickplay)',
@@ -246,6 +246,8 @@ const dict: Translation<typeof de> = {
     requests: 'se cambia a Ferrofin.',
     old: 'se detiene después y se conserva para volver.',
     back: 'en cualquier momento con un clic. Lo que se vea en Ferrofin se queda allí.',
+    userSource: 'Se ejecuta como el usuario {uid}:{gid}, igual que tu Jellyfin',
+    userFallback: 'Se ejecuta como el usuario {uid}:{gid}: tu Jellyfin se ejecutaba como root o con un usuario desconocido. Si después faltan permisos, ajusta el grupo adecuado en Admin, en «Usuario».',
     start: 'Trasladar',
     steps: 'Pasos del traslado',
     step: {

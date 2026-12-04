@@ -269,6 +269,8 @@ test.describe('admin: Medienserver, the move from Jellyfin (desktop)', () => {
     await expect(sum).toContainText('Plugins „Open Subtitles“ und „Fanart“');
     // the whole copy at a fixed rate: an upper bound, and it says so
     await expect(sum).toContainText(/bis zu etwa \d+ Minuten\. Laufende Wiedergaben brechen ab\./);
+    // the move runs as the user the old Jellyfin ran as
+    await expect(sum.getByTestId('move-user')).toHaveText(/Benutzer\s*Läuft als Benutzer 1000:1001 wie dein Jellyfin/);
     await expect(sum).toContainText('Wunsch-Dienst');
     await expect(sum).toContainText('wird auf Ferrofin umgestellt.');
     await expect(sum).toContainText('Altes Jellyfin');
@@ -324,11 +326,14 @@ test.describe('admin: Medienserver, the move from Jellyfin (desktop)', () => {
     expect(ms.calls.filter((x) => x.p.endsWith('/move/scan')).map((x) => x.body)).toEqual([{}]);
     await pick.getByRole('radio', { name: /jellyfin-test/ }).check();
     await pick.getByRole('radio', { name: /^jellyfin\b(?!-)/ }).check();
-    // no request service set up: the summary does not name one
+    // no request service set up: the summary does not name one; a Jellyfin that ran as root: the fallback user, with the hint
     ms.move.requests = false;
+    ms.moveUser = { uid: 1000, gid: 1000, fromSource: false };
     await dlg.getByRole('button', { name: 'Prüfen' }).click();
     await expect(dlg.getByTestId('move-summary')).toBeVisible({ timeout: 15_000 });
     await expect(dlg.getByTestId('move-summary')).not.toContainText('Wunsch-Dienst');
+    await expect(dlg.getByTestId('move-user')).toContainText('Läuft als Benutzer 1000:1000: Dein Jellyfin lief als root oder mit unbekanntem Benutzer.');
+    await expect(dlg.getByTestId('move-user')).toContainText('in Admin unter „Benutzer“ die passende Gruppe ein.');
     expect(ms.calls.filter((x) => x.p.endsWith('/move/scan')).map((x) => x.body)).toEqual([{}, { source: MOVE_SOURCE }]);
     // Abbrechen closes the sheet, nothing moved
     await dlg.getByTestId('move-actions').getByRole('button', { name: 'Abbrechen' }).click();

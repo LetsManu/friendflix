@@ -49,7 +49,8 @@ export interface BrowseEntry { name: string; symlink: boolean; unreadable: boole
 export type BrowseResult = { entries: BrowseEntry[]; truncated: boolean } | { error: 'no_base' | 'base_missing' | 'invalid_body' };
 export interface GpuResult { dri: Array<{ node: string; gid: number; vendor: 'intel' | 'amd' | 'other' }>; nvidia: boolean }
 /** a scan as the move sheet sees it: no host path (the recorded /config source stays here) and no server id */
-export interface ScanView { source: { id: string; name: string; image: string; version: string | null }; folders: ScanResult['folders']; layout: ScanResult['layout']; bytes: number; trickplayBytes: number; plugins: string[]; nfo: boolean }
+/** `user`: the uid and gid the source runs as (source.ts userOf; null: root or not knowable), which the backend moves as */
+export interface ScanView { source: { id: string; name: string; image: string; version: string | null }; folders: ScanResult['folders']; layout: ScanResult['layout']; bytes: number; trickplayBytes: number; plugins: string[]; nfo: boolean; user: ScanResult['user'] }
 export type MoveScanResult =
   | { candidates: Array<Candidate & { matches: boolean | null }>; scan?: ScanView }
   | { error: MediaError | 'not_available'; outside?: string[]; refused?: string[]; nested?: string[] };
@@ -341,7 +342,7 @@ export class MediaService {
       // the others are not scanned again: only the chosen one is known to match
       const candidates = (await findCandidates(deps.engine)).map((c) => ({ ...c, matches: c.id === source ? true : null }));
       const { id, name, image, version } = s.source;
-      return { candidates, scan: { source: { id, name, image, version }, folders: s.folders, layout: s.layout, bytes: s.bytes, trickplayBytes: s.trickplayBytes, plugins: s.plugins, nfo: s.nfo } };
+      return { candidates, scan: { source: { id, name, image, version }, folders: s.folders, layout: s.layout, bytes: s.bytes, trickplayBytes: s.trickplayBytes, plugins: s.plugins, nfo: s.nfo, user: s.user } };
     } catch (e) {
       if (e instanceof SourceError && e.code === 'source_outside_base') return { error: e.code, outside: e.outside, refused: e.refused };
       if (e instanceof SourceError && e.code === 'source_nested') return { error: e.code, nested: e.nested };

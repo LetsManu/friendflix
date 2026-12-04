@@ -234,7 +234,7 @@ const dict: Translation<typeof de> = {
     check: 'Check',
     changeBase: 'Change base folder',
     rescan: 'Check again',
-    row: { folders: 'Media folders', copy: 'Copy', skipped: 'Not taken over', downtime: 'Downtime', requests: 'Request service', old: 'Old Jellyfin', back: 'Back' },
+    row: { folders: 'Media folders', copy: 'Copy', skipped: 'Not taken over', downtime: 'Downtime', user: 'User', requests: 'Request service', old: 'Old Jellyfin', back: 'Back' },
     folders: '{list} → the same in Ferrofin',
     copy: '{size} (without trickplay)',
     copyWith: '{size} (with trickplay)',
@@ -246,6 +246,8 @@ const dict: Translation<typeof de> = {
     requests: 'is switched to Ferrofin.',
     old: 'is stopped afterwards and kept for the way back.',
     back: 'any time with one click. What is watched on Ferrofin stays there.',
+    userSource: 'Runs as user {uid}:{gid}, like your Jellyfin',
+    userFallback: 'Runs as user {uid}:{gid}: your Jellyfin ran as root or as an unknown user. If permissions are missing afterwards, set the matching group in Admin under “User”.',
     start: 'Move',
     steps: 'Steps of the move',
     step: {

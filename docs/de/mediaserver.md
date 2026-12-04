@@ -259,8 +259,8 @@ der Kopie gestoppt und aufbewahrt.
 **Was das Blatt vor dem Start zeigt.** *Von Jellyfin umziehen* liest dein Jellyfin (nur lesend) und zeigt: welcher Container
 gefunden wurde, seine Medienordner und dass sie in Ferrofin **unter demselben Container-Pfad** erscheinen (`/movies` bleibt
 `/movies`, `/data/tv` bleibt `/data/tv`), die Größe der Kopie und *Trickplay mitnehmen* mit der zusätzlichen Größe (standardmäßig
-aus), was nicht übernommen wird, die erwartete Ausfallzeit und was mit dem Wunsch-Dienst und dem alten Jellyfin geschieht. Die
-Ausfallzeit ist eine Obergrenze (*bis zu etwa N Minuten*).
+aus), was nicht übernommen wird, die erwartete Ausfallzeit, unter welchem Benutzer Ferrofin läuft (unten) und was mit dem
+Wunsch-Dienst und dem alten Jellyfin geschieht. Die Ausfallzeit ist eine Obergrenze (*bis zu etwa N Minuten*).
 
 **Was kopiert wird.** Die Datenbank, die Geräteliste, Playlists, Sammlungen, die Bibliotheken (`root/default`), die Metadaten und
 Jellyfins Einstellungsdateien, mit dem Container-Benutzer als Besitzer; Trickplay nur, wenn du es angehakt hast. Die **Kopie**, nie
@@ -270,6 +270,14 @@ Hardwarebeschleunigung aus der GPU-Erkennung, und eigene Pfade für Metadaten un
 Auftragsprotokoll nennt jede angepasste Einstellung beim Namen, nie mit dem Wert. Der **NFO-Speicher wird** auf der Kopie
 **abgeschaltet** (die Medien sind schreibgeschützt). **Plugins werden nicht übernommen**: Ferrofin führt sie nicht aus; das Blatt
 listet ihre Namen.
+
+**Der Benutzer.** Ferrofin läuft unter demselben Benutzer und derselben Gruppe wie dein Jellyfin und liest deine Medien damit genau
+wie Jellyfin: uid und gid aus `user:` des offiziellen Images (etwa `user: "1000:1001"` → *Läuft als Benutzer 1000:1001 wie dein
+Jellyfin*) oder `PUID` und `PGID` beim linuxserver-Image. Es zählen nur Zahlen. Ein Jellyfin, das als root lief (das offizielle Image
+ohne `user:`), mit der Gruppe von root, mit einem Benutzernamen oder nur mit einer uid (Docker nimmt die Gruppe dann aus dem Image),
+zieht unter dem gespeicherten Benutzer des verwalteten Servers um, sonst unter `1000:1000`: Ferrofin läuft nie als root. Das Blatt
+sagt das; fehlen Ferrofin danach Rechte, stell unter *Benutzer* die passende Gruppe ein (die uid bleibt: Ihr gehören die kopierten
+Daten, `uid_mismatch`).
 
 **Wie es abläuft.** Eine Bestätigung, dann ein Auftrag mit Schrittliste (der Schritt, in dem ein gescheiterter Umzug stehen blieb,
 ist markiert):
