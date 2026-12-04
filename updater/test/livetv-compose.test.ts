@@ -66,7 +66,7 @@ describe('compose.prod.yaml: livetv graphics unit lines', () => {
   it.skipIf(!compose)('merges with the updater\'s generated overlay (defaults and variables set) without drift', () => {
     const overlay = join(dir, 'livetv-gpu.generated.yaml');
     writeFileSync(overlay, renderOverlay('dri', [105]));
-    for (const env of [{}, { LIVETV_GPU_DEVICE: '/dev/dri:/dev/dri', LIVETV_RENDER_GID: '105' }]) {
+    for (const env of [{} as Record<string, string>, { LIVETV_GPU_DEVICE: '/dev/dri:/dev/dri', LIVETV_RENDER_GID: '105' }]) {
       const cfg = render(env, overlay);
       const svc = cfg.services.livetv!;
       expect(svc.devices!.map((d) => d.source)).toContain('/dev/dri');
