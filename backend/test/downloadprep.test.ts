@@ -197,15 +197,17 @@ describe('preparer', () => {
   it('a pause in the middle that leaves a jumping seam restarts, and after two tries the last pass does not pause', async () => {
     restartGap = 0.03;
     const pv = previews(env.ctx);
-    // every time segment 2 was fetched the nightly check starts and ends again shortly after: the next segment comes from a new transcode
-    onSeg = (n) => { if (n === 2) { pv.paused = true; setTimeout(() => { pv.paused = false; }, 15); } };
+    // every time segment 2 was fetched the nightly check starts, and it ends after the preparer's next poll: the next segment comes from a
+    // new transcode. The pause follows the preparer's own steps, not the clock (a timer could run out before the preparer looks, under load).
+    onSeg = (n) => { if (n === 2) pv.paused = true; };
     const id = await jobs.create();
     await jobs.holder(id);
     const logs: string[] = [];
     const p = preparer(env.ctx);
-    const log = p.log;
+    const { log, sleep } = p;
     p.log = (m) => logs.push(m);
-    try { await enqueueJob(env.ctx, id); } finally { p.log = log; pv.paused = false; }
+    p.sleep = async (ms) => { await sleep(ms); pv.paused = false; };
+    try { await enqueueJob(env.ctx, id); } finally { p.log = log; p.sleep = sleep; pv.paused = false; }
     expect(requested.filter((x) => x.startsWith('master'))).toHaveLength(3);
     expect(logs.filter((l) => l.includes('timestamps jump'))).toHaveLength(2);
     expect(await jobs.get(id)).toMatchObject({ status: 'ready' });
