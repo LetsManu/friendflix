@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Manuel Weißböck
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildKind, channelTag, channelUpdate, envLine, hookWithTag, isCiSha, runningChannel, versionLabel, withTag } from '../src/channel.js';
+import { buildKind, channelTag, channelUpdate, envLine, hookWithTag, isCiSha, runningChannel, versionLabel, withEnv, withTag } from '../src/channel.js';
 import type { Ctx } from '../src/ctx.js';
 import { makeEnv, type TestEnv } from './helpers.js';
 
@@ -236,6 +236,24 @@ describe('channel tag for Portainer redeploys', () => {
     expect(withTag([{ name: 'FF_TAG', value: 'latest' }, ...base], '2.4.1')).toEqual([{ name: 'FF_TAG', value: '2.4.1' }, ...base]);
     expect(base).toEqual([{ name: 'A', value: '1' }, { name: 'B', value: '2' }]);
     expect(withTag([], 'latest')).toEqual([{ name: 'FF_TAG', value: 'latest' }]);
+  });
+
+  it('withEnv changes exactly the named variables: set in place or appended in order, null removes every entry; the rest as it was', () => {
+    const base = [{ name: 'BIND_ADDR', value: '192.0.2.10' }, { name: 'LIVETV_RENDER_GID', value: '44' }, { name: 'FF_TAG', value: '4.0.0' }, { name: 'X', value: '1', extra: true }, 'odd', null];
+    const before = JSON.stringify(base);
+    const on = { LIVETV_GPU_DEVICE: '/dev/dri:/dev/dri', LIVETV_RENDER_GID: '993' };
+    expect(withEnv(base, on)).toEqual([{ name: 'BIND_ADDR', value: '192.0.2.10' }, { name: 'LIVETV_RENDER_GID', value: '993' }, { name: 'FF_TAG', value: '4.0.0' }, { name: 'X', value: '1', extra: true }, 'odd', null,
+      { name: 'LIVETV_GPU_DEVICE', value: '/dev/dri:/dev/dri' }]);
+    const off = { LIVETV_GPU_DEVICE: null, LIVETV_RENDER_GID: null };
+    expect(withEnv([...base, { name: 'LIVETV_GPU_DEVICE', value: '/dev/dri:/dev/dri' }, { name: 'LIVETV_RENDER_GID', value: '7' }], off))
+      .toEqual([{ name: 'BIND_ADDR', value: '192.0.2.10' }, { name: 'FF_TAG', value: '4.0.0' }, { name: 'X', value: '1', extra: true }, 'odd', null]);
+    // no FF_TAG in the stack: none is added; nothing to remove: the same list
+    expect(withEnv([{ name: 'A', value: '1' }], on)).toEqual([{ name: 'A', value: '1' }, { name: 'LIVETV_GPU_DEVICE', value: '/dev/dri:/dev/dri' }, { name: 'LIVETV_RENDER_GID', value: '993' }]);
+    expect(withEnv([{ name: 'A', value: '1' }], off)).toEqual([{ name: 'A', value: '1' }]);
+    expect(withEnv([], { LIVETV_GPU_DEVICE: '/dev/dri:/dev/dri', LIVETV_RENDER_GID: null })).toEqual([{ name: 'LIVETV_GPU_DEVICE', value: '/dev/dri:/dev/dri' }]);
+    // a name from the prototype is no change
+    expect(withEnv([{ name: 'toString', value: 'x' }, { name: '__proto__', value: 'y' }], on).slice(0, 2)).toEqual([{ name: 'toString', value: 'x' }, { name: '__proto__', value: 'y' }]);
+    expect(JSON.stringify(base)).toBe(before);
   });
 
   it('hookWithTag sets the query parameter and keeps the rest of the URL', () => {

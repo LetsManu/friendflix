@@ -76,6 +76,15 @@ describe('compose.prod.yaml: livetv graphics unit lines', () => {
     }
   });
 
+  it.skipIf(!compose)('merges with the generated /dev/dri-only overlay (a render group livetv already has) without drift', () => {
+    const overlay = join(dir, 'livetv-gpu.devices-only.yaml');
+    writeFileSync(overlay, renderOverlay('dri', []));
+    const cfg = render({}, overlay);
+    expect(cfg.services.livetv!.devices!.map((d) => d.source)).toContain('/dev/dri');
+    expect(cfg.services.livetv!.group_add).toEqual(['10001', '65534']);
+    expect(configDrift(cfg, 'livetv', running(cfg))).toBeNull();
+  });
+
   it.skipIf(!compose)('merges with the manual overlay compose.livetv-gpu.yaml', () => {
     const cfg = render({ RENDER_GID: '105' }, join(ROOT, 'compose.livetv-gpu.yaml'));
     expect(cfg.services.livetv!.devices!.map((d) => d.source)).toContain('/dev/dri');

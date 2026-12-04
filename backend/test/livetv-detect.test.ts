@@ -495,7 +495,7 @@ describe('GET /api/admin/livetv/state', () => {
       expect(r.headers['cache-control']).toBe('no-store');
       expect(r.json()).toEqual({
         installed: false, reachable: false, version: null, wanted: false, offerHidden: false, benchmark: null,
-        updater: { available: true, stack: 'own', job: null, error: null, livetv: { state: 'stop_failed', container: 'running', error: 'unhealthy' }, gpu: null },
+        updater: { available: true, stack: 'own', job: null, error: null, livetv: { state: 'stop_failed', container: 'running', error: 'unhealthy' }, gpu: null, portainer: null },
         envLine: 'COMPOSE_PROFILES=livetv',
         gpu: { jellyfin: null, livetv: null, advice: null },
       });

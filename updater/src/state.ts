@@ -320,11 +320,16 @@ export function sanitize(raw: unknown): State {
   };
 }
 
-/** the livetv GPU fields; an applied dri overlay needs valid gids (else nothing counts as applied) */
+/**
+ * the livetv GPU fields; an applied dri overlay needs valid gids or none at all (/dev/dri alone: its group is one livetv already has),
+ * else nothing counts as applied
+ */
 function sanitizeGpu(o: Record<string, unknown>): Pick<State, 'livetvGpu' | 'livetvGpuApplied' | 'livetvGpuGids' | 'livetvGpuError'> {
-  const gids = Array.isArray(o.livetvGpuGids) && validGids(o.livetvGpuGids as number[]) ? [...(o.livetvGpuGids as number[])] : [];
+  const raw = Array.isArray(o.livetvGpuGids) ? (o.livetvGpuGids as number[]) : null;
+  const ok = raw !== null && (raw.length === 0 || validGids(raw));
+  const gids = ok ? [...raw] : [];
   let applied = (['dri', 'nvidia'] as const).find((v) => v === o.livetvGpuApplied) ?? null;
-  if (applied === 'dri' && !gids.length) applied = null;
+  if (applied === 'dri' && !ok) applied = null;
   return {
     livetvGpu: LIVETV_GPU_MODES.find((v) => v === o.livetvGpu) ?? null,
     livetvGpuApplied: applied,

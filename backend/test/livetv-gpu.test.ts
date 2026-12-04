@@ -3,6 +3,8 @@
 import { createHash, createHmac } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
+import { gpuLines, gpuVars, portainerGpu, renderGid } from '../src/livetv/gpu.js';
+import { REDEPLOY_KEY, REDEPLOY_LOCK } from '../src/redeploy.js';
 import { parseLivetvGpu, parseStatus } from '../src/updater.js';
 import { ADMIN, cfg as testCfg, makeEnv, type TestEnv } from './helpers.js';
 
@@ -22,11 +24,31 @@ const fake = {
   calls: [] as Array<{ method: string; path: string; body: string; sigOk: boolean }>,
   reset() { Object.assign(this, { stack: 'own', gpu: GPU, answer: 'stored', dri: [{ node: 'renderD128', gid: 993, vendor: 'intel' }], nvidia: false, calls: [] }); },
 };
+/** Portainer (API mode): the stack it answers, what it answers the stack read and the redeploy with, every call it got */
+const P_KEY = testCfg.WEBHOOK_SECRET;
+const P_SECRET = testCfg.INTERNAL_SECRET; // a stack variable that must go back as it is, and never reach the page
+const HOOK = `https://portainer.example.com/api/stacks/webhooks/${testCfg.APP_ENC_KEY.slice(0, 12)}`;
+const API = { PORTAINER_URL: 'https://portainer.example.com/', PORTAINER_API_KEY: P_KEY, PORTAINER_STACK_ID: '7', PORTAINER_WEBHOOK_URL: undefined };
+const ENV0 = [{ name: 'BIND_ADDR', value: '192.0.2.10' }, { name: 'FF_TAG', value: '4.0.0' }, { name: 'LIVETV_RENDER_GID', value: '44' }, { name: 'DB_PASSWORD', value: P_SECRET }];
+const portainer = {
+  stack: { Id: 7, EndpointId: 2, Env: ENV0, GitConfig: { ReferenceName: 'refs/heads/main' } } as Record<string, unknown>,
+  readStatus: 200, putStatus: 200,
+  calls: [] as Array<{ method: string; url: string; key: string | undefined; redirect: RequestRedirect | undefined; body: any }>,
+  reset() { Object.assign(this, { stack: { Id: 7, EndpointId: 2, Env: ENV0, GitConfig: { ReferenceName: 'refs/heads/main' } }, readStatus: 200, putStatus: 200, calls: [] }); },
+};
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
 const job = { id: JOB_ID, action: 'livetv-gpu', state: 'running', step: 'pull', from: null, to: 'latest', steps: { pull: 'running', verify: 'pending', restart: 'pending', health: 'pending', rollback: 'skipped' },
   startedAt: '2026-12-03T04:00:00.000Z', finishedAt: null, error: null };
 const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const u = new URL(String(input));
+  if (u.host === 'portainer.example.com') {
+    const method = init?.method ?? 'GET';
+    portainer.calls.push({ method, url: String(input), key: ((init?.headers ?? {}) as Record<string, string>)['x-api-key'], redirect: init?.redirect, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined });
+    if (method === 'GET' && u.pathname === '/api/stacks/7/file') return json({ StackFileContent: 'services: {}' });
+    if (method === 'GET' && u.pathname === '/api/stacks/7') return portainer.readStatus === 200 ? json(portainer.stack) : json({ message: 'Unauthorized' }, portainer.readStatus);
+    if (method === 'PUT') return portainer.putStatus === 200 ? json({ ...portainer.stack, Status: 1 }) : json({ message: 'boom' }, portainer.putStatus);
+    return json({}, 404);
+  }
   if (u.host !== 'updater:7070') throw new TypeError('fetch failed');
   const body = typeof init?.body === 'string' ? init.body : '';
   const method = init?.method ?? 'GET';
@@ -73,8 +95,11 @@ beforeAll(async () => {
 afterAll(() => env.close());
 beforeEach(async () => {
   fake.reset();
-  setCfg({ UPDATER_URL: 'http://updater:7070' });
-  await env.pool.query("delete from audit_log where action in ('livetv.gpu', 'system.updater_start')");
+  portainer.reset();
+  setCfg({ UPDATER_URL: 'http://updater:7070', PORTAINER_URL: undefined, PORTAINER_API_KEY: undefined, PORTAINER_STACK_ID: undefined, PORTAINER_WEBHOOK_URL: undefined });
+  await env.kv.del(REDEPLOY_KEY);
+  await env.kv.del(REDEPLOY_LOCK);
+  await env.pool.query("delete from audit_log where action in ('livetv.gpu', 'system.updater_start', 'system.update', 'system.update_result')");
 });
 
 describe('POST /api/admin/livetv/gpu', () => {
@@ -195,5 +220,177 @@ describe('what the backend reads from the updater', () => {
     const st = parseStatus({ channel: 'stable', livetv: { state: 'enabled', container: 'running', error: null, gpu: { mode: 'off' } }, job: { ...job, action: 'livetv-gpu' } });
     expect(st?.livetv?.gpu).toEqual({ mode: 'off', chosen: false, applied: null, manual: null, error: null });
     expect(st?.job?.action).toBe('livetv-gpu');
+  });
+});
+
+describe('the switch in a Portainer stack (two stack variables instead of the updater\'s overlay)', () => {
+  const portainerStack = (cfg: Record<string, unknown>) => { fake.stack = 'foreign'; setCfg(cfg); };
+  const puts = () => portainer.calls.filter((c) => c.method === 'PUT');
+
+  it('API, Git stack, dri: the full stack env goes back with exactly the two names changed (FF_TAG and the rest as they were), no pull; 202', async () => {
+    portainerStack(API);
+    await withApp(async (call) => {
+      const r = await call('POST', '/api/admin/livetv/gpu', { mode: 'dri' });
+      expect([r.statusCode, r.json()]).toEqual([202, { gpu: { mode: 'dri', chosen: true, applied: null, manual: null, error: null }, redeploy: true }]);
+      expect(r.body).not.toContain(P_SECRET);
+      expect(r.body).not.toContain('993');
+    });
+    // the render group came from the updater's gpu helper, before anything went to Portainer
+    expect(posts().map((c) => c.path)).toEqual(['/v1/mediaserver']);
+    expect(portainer.calls.map((c) => [c.method, c.url, c.key, c.redirect])).toEqual([
+      ['GET', 'https://portainer.example.com/api/stacks/7', P_KEY, 'manual'],
+      ['PUT', 'https://portainer.example.com/api/stacks/7/git/redeploy?endpointId=2', P_KEY, 'manual'],
+    ]);
+    expect(puts()[0]!.body).toEqual({
+      repositoryReferenceName: 'refs/heads/main', prune: false, pullImage: false, repullImageAndRedeploy: false,
+      env: [{ name: 'BIND_ADDR', value: '192.0.2.10' }, { name: 'FF_TAG', value: '4.0.0' }, { name: 'LIVETV_RENDER_GID', value: '993' }, { name: 'DB_PASSWORD', value: P_SECRET },
+        { name: 'LIVETV_GPU_DEVICE', value: '/dev/dri:/dev/dri' }],
+    });
+    // audited as the switch with the mode and the outcome only (not as an update); the redeploy holds the single slot
+    expect(await audits('livetv.gpu')).toEqual([{ mode: 'dri', outcome: 'started' }]);
+    expect([...await audits('system.update'), ...await audits('system.update_result')]).toEqual([]);
+    expect(JSON.parse((await env.kv.get(REDEPLOY_KEY))!)).toMatchObject({ mode: 'api', answer: 'ok' });
+  });
+
+  it('API, web editor stack, off: both names removed, a stack without FF_TAG gets none; PUT /api/stacks/{id} with the stack file', async () => {
+    portainerStack(API);
+    portainer.stack = { Id: 7, EndpointId: 2, Env: [{ name: 'LIVETV_GPU_DEVICE', value: '/dev/dri:/dev/dri' }, { name: 'BIND_ADDR', value: '192.0.2.10' }, { name: 'LIVETV_RENDER_GID', value: '44' }], GitConfig: null };
+    await withApp(async (call) => {
+      const r = await call('POST', '/api/admin/livetv/gpu', { mode: 'off' });
+      expect([r.statusCode, r.json()]).toEqual([202, { gpu: { mode: 'off', chosen: false, applied: null, manual: null, error: null }, redeploy: true }]);
+    });
+    // off asks the updater nothing
+    expect(posts()).toEqual([]);
+    expect(portainer.calls.map((c) => [c.method, c.url])).toEqual([
+      ['GET', 'https://portainer.example.com/api/stacks/7'], ['GET', 'https://portainer.example.com/api/stacks/7/file'], ['PUT', 'https://portainer.example.com/api/stacks/7?endpointId=2'],
+    ]);
+    expect(puts()[0]!.body).toEqual({ stackFileContent: 'services: {}', env: [{ name: 'BIND_ADDR', value: '192.0.2.10' }], prune: false, pullImage: false, repullImageAndRedeploy: false });
+    expect(await audits('livetv.gpu')).toEqual([{ mode: 'off', outcome: 'started' }]);
+  });
+
+  it('a render group compose.prod.yaml already gives livetv (10001, 65534) is never written: LIVETV_RENDER_GID left unset', async () => {
+    portainerStack(API);
+    for (const gid of [10001, 65534]) {
+      portainer.reset();
+      await env.kv.del(REDEPLOY_KEY); await env.kv.del(REDEPLOY_LOCK);
+      fake.dri = [{ node: 'renderD128', gid, vendor: 'intel' }];
+      await withApp(async (call) => expect((await call('POST', '/api/admin/livetv/gpu', { mode: 'dri' })).statusCode).toBe(202));
+      expect(puts()[0]!.body.env, String(gid)).toEqual([{ name: 'BIND_ADDR', value: '192.0.2.10' }, { name: 'FF_TAG', value: '4.0.0' }, { name: 'DB_PASSWORD', value: P_SECRET },
+        { name: 'LIVETV_GPU_DEVICE', value: '/dev/dri:/dev/dri' }]);
+    }
+  });
+
+  it('webhook only: 409 gpu_env_needed with the lines to add; Portainer is never called and the redeploy slot stays free', async () => {
+    portainerStack({ PORTAINER_WEBHOOK_URL: HOOK });
+    await withApp(async (call) => {
+      const on = await call('POST', '/api/admin/livetv/gpu', { mode: 'dri' });
+      expect([on.statusCode, on.json()]).toEqual([409, { error: 'gpu_env_needed', lines: ['LIVETV_GPU_DEVICE=/dev/dri:/dev/dri', 'LIVETV_RENDER_GID=993'] }]);
+      const off = await call('POST', '/api/admin/livetv/gpu', { mode: 'off' });
+      expect([off.statusCode, off.json()]).toEqual([409, { error: 'gpu_env_needed', lines: [] }]);
+      expect(on.body + off.body).not.toContain('webhooks');
+    });
+    expect(portainer.calls).toEqual([]);
+    expect([await env.kv.get(REDEPLOY_LOCK), await env.kv.get(REDEPLOY_KEY)]).toEqual([null, null]);
+    expect(await audits('livetv.gpu')).toEqual([{ mode: 'dri', outcome: 'gpu_env_needed' }, { mode: 'off', outcome: 'gpu_env_needed' }]);
+  });
+
+  it('refused before any Portainer call: no render node, group 0 only, NVIDIA (by hand in Portainer), the redeploy slot taken, neither way set up', async () => {
+    const cases: Array<[() => Promise<void> | void, number, string]> = [
+      [() => { fake.dri = []; }, 409, 'gpu_missing'],
+      [() => { fake.dri = [{ node: 'card0', gid: 44, vendor: 'intel' }]; }, 409, 'gpu_missing'],
+      [() => { fake.dri = [{ node: 'renderD128', gid: 0, vendor: 'intel' }]; }, 409, 'gpu_group'],
+      [() => { fake.nvidia = true; }, 409, 'gpu_manual_portainer'],
+      [async () => { await env.kv.setnx(REDEPLOY_LOCK, 'f'.repeat(16), 60); }, 409, 'busy'],
+      [() => { setCfg({ PORTAINER_URL: undefined, PORTAINER_API_KEY: undefined, PORTAINER_STACK_ID: undefined }); }, 409, 'foreign_stack'],
+    ];
+    for (const [arrange, status, error] of cases) {
+      fake.reset(); portainer.reset();
+      await env.kv.del(REDEPLOY_LOCK);
+      portainerStack(API);
+      await arrange();
+      const mode = error === 'gpu_manual_portainer' ? 'nvidia' : 'dri';
+      await withApp(async (call) => {
+        const r = await call('POST', '/api/admin/livetv/gpu', { mode });
+        expect([r.statusCode, r.json()], error).toEqual([status, { error }]);
+      });
+      expect(portainer.calls, error).toEqual([]);
+      // the updater's own switch is never asked for a Portainer stack
+      expect(posts().filter((c) => c.path === '/v1/livetv'), error).toEqual([]);
+    }
+    expect((await audits('livetv.gpu')).map((m) => m.outcome)).toEqual(['gpu_missing', 'gpu_missing', 'gpu_group', 'gpu_manual_portainer', 'busy', 'foreign_stack']);
+  });
+
+  it('Portainer refuses: 502 with the code, status and step as Admin -> Update shows them (never its text); the slot is free again', async () => {
+    portainerStack(API);
+    portainer.putStatus = 500;
+    await withApp(async (call) => {
+      const r = await call('POST', '/api/admin/livetv/gpu', { mode: 'dri' });
+      expect([r.statusCode, r.json()]).toEqual([502, { error: 'portainer', status: 500, step: 'redeploy' }]);
+      expect(r.body).not.toContain('boom');
+      portainer.reset(); portainer.readStatus = 401;
+      const g = await call('POST', '/api/admin/livetv/gpu', { mode: 'off' });
+      expect([g.statusCode, g.json()]).toEqual([502, { error: 'portainer', status: 401, step: 'stack' }]);
+    });
+    expect(await env.kv.get(REDEPLOY_LOCK)).toBeNull();
+    expect((await audits('livetv.gpu')).map((m) => m.outcome)).toEqual(['portainer', 'portainer']);
+  });
+
+  it('a stack env that is not a list is never replaced by the two names alone', async () => {
+    portainerStack(API);
+    portainer.stack = { Id: 7, EndpointId: 2, Env: { BIND_ADDR: '192.0.2.10' }, GitConfig: null };
+    await withApp(async (call) => {
+      const r = await call('POST', '/api/admin/livetv/gpu', { mode: 'off' });
+      expect([r.statusCode, r.json()]).toEqual([502, { error: 'portainer', status: null, step: 'stack' }]);
+    });
+    expect(puts()).toEqual([]);
+  });
+
+  it('GET state: the choice from the stack env (only the two names), which way applies; never a value, a gid or Portainer data', async () => {
+    portainerStack(API);
+    portainer.stack = { ...portainer.stack, Env: [...ENV0, { name: 'LIVETV_GPU_DEVICE', value: '/dev/dri:/dev/dri' }] };
+    await withApp(async (call) => {
+      const r = await call('GET', '/api/admin/livetv/state');
+      expect(r.json().updater).toMatchObject({ stack: 'foreign', portainer: 'api', gpu: { mode: 'dri', chosen: true, applied: null, manual: null, error: null } });
+      for (const leak of [P_SECRET, P_KEY, '192.0.2.10', '4.0.0', '/dev/dri', 'portainer.example.com']) expect(r.body, leak).not.toContain(leak);
+      // read at most every 10 s (the page polls)
+      expect(portainer.calls.length).toBe(1);
+      await call('GET', '/api/admin/livetv/state');
+      expect(portainer.calls.length).toBe(1);
+    });
+    await withApp(async (call) => {
+      portainer.readStatus = 500;
+      expect((await call('GET', '/api/admin/livetv/state')).json().updater).toMatchObject({ portainer: 'api', gpu: { mode: 'off', chosen: false, error: 'portainer' } });
+    });
+    portainerStack({ ...API, PORTAINER_URL: undefined, PORTAINER_WEBHOOK_URL: HOOK });
+    portainer.reset();
+    await withApp(async (call) => {
+      const r = await call('GET', '/api/admin/livetv/state');
+      expect(r.json().updater).toMatchObject({ portainer: 'webhook', gpu: { mode: 'off', chosen: false, applied: null, manual: null, error: null } });
+      expect(r.body).not.toContain('webhooks');
+    });
+    expect(portainer.calls).toEqual([]);
+    // the own stack: the updater's switch, no Portainer way
+    fake.stack = 'own';
+    await withApp(async (call) => expect((await call('GET', '/api/admin/livetv/state')).json().updater).toMatchObject({ portainer: null, gpu: GPU }));
+  });
+
+  it('portainerGpu, renderGid, gpuVars, gpuLines', () => {
+    const sys = (devices: string[], nvidia = false) => ({ gpu: { devices, nvidia } });
+    expect(portainerGpu({ LIVETV_GPU_DEVICE: '/dev/dri:/dev/dri', LIVETV_RENDER_GID: '44' }, sys(['/dev/dri/renderD128']))).toEqual({ mode: 'dri', chosen: true, applied: 'dri', manual: null, error: null });
+    expect(portainerGpu({ LIVETV_GPU_DEVICE: '/dev/dri/renderD129:/dev/dri/renderD129' }, sys(['/dev/dri/renderD129']))).toEqual({ mode: 'dri', chosen: true, applied: null, manual: 'dri', error: null });
+    expect(portainerGpu({}, sys([]))).toEqual({ mode: 'off', chosen: false, applied: null, manual: null, error: null });
+    expect(portainerGpu({ LIVETV_RENDER_GID: '44' }, null)).toEqual({ mode: 'off', chosen: true, applied: null, manual: null, error: null });
+    expect(portainerGpu({}, sys([], true))).toEqual({ mode: 'off', chosen: false, applied: null, manual: 'nvidia', error: null });
+    expect(portainerGpu(undefined, sys(['/dev/dri/renderD128']))).toEqual({ mode: 'dri', chosen: false, applied: 'dri', manual: null, error: null });
+    expect(portainerGpu(null, sys([]))).toEqual({ mode: 'off', chosen: false, applied: null, manual: null, error: 'portainer' });
+    expect(renderGid([{ node: 'renderD128', gid: 0 }, { node: 'renderD129', gid: 993 }])).toBe(993);
+    expect(renderGid([{ node: 'renderD128', gid: 0 }])).toBe('gpu_group');
+    expect(renderGid([{ node: 'renderD128', gid: 70000 }, { node: 'renderD129', gid: '44' }])).toBe('gpu_group');
+    for (const bad of [[], 'x', null, [{ node: '../renderD128', gid: 44 }], [{ gid: 44 }]]) expect(renderGid(bad), JSON.stringify(bad)).toBe('gpu_missing');
+    expect(gpuVars('dri', 993)).toEqual({ LIVETV_GPU_DEVICE: '/dev/dri:/dev/dri', LIVETV_RENDER_GID: '993' });
+    expect(gpuVars('dri', 65534)).toEqual({ LIVETV_GPU_DEVICE: '/dev/dri:/dev/dri', LIVETV_RENDER_GID: null });
+    expect(gpuVars('off')).toEqual({ LIVETV_GPU_DEVICE: null, LIVETV_RENDER_GID: null });
+    expect(gpuLines(gpuVars('dri', 10001))).toEqual(['LIVETV_GPU_DEVICE=/dev/dri:/dev/dri']);
+    expect(gpuLines(gpuVars('off'))).toEqual([]);
   });
 });
