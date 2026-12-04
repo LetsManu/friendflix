@@ -15,7 +15,7 @@
 - **Why:** the owner runs FriendFlix as a Portainer stack from Git; the updater refuses foreign stacks, so the switch built in #370 was locked there and adding `compose.livetv-gpu.yaml` is impossible in a Git stack ("service livetv has neither an image nor a build context").
 - **Compose (`compose.prod.yaml`, service `livetv`):**
   - `devices: ["${LIVETV_GPU_DEVICE:-/dev/null:/dev/ff-no-gpu}"]` – off: the host's /dev/null under a harmless extra name (no GPU, works on every host); on: `/dev/dri:/dev/dri`.
-  - `group_add: ["10001", "${LIVETV_RENDER_GID:-10001}"]` – off: its own group twice (no change); on: the host's render group.
+  - `group_add: ["10001", "${LIVETV_RENDER_GID:-65534}"]` – off: nogroup (owns nothing livetv can reach; compose rejects a duplicate entry, so not 10001 twice); on: the host's render group. A render gid of 10001 or 65534 is never written (livetv already has it): the variable stays unset.
   - The only values FriendFlix ever writes: `LIVETV_GPU_DEVICE=/dev/dri:/dev/dri` and `LIVETV_RENDER_GID=<integer 1..65535>`. Off = both names removed from the stack env.
   - Must keep working with the updater's generated overlay and with `compose.livetv-gpu.yaml` (compose merges `devices` / `group_add` lists) and must not trip the updater's livetv config checks (`config_mismatch` / `compose_config` in `updater/src/docker.ts`).
 - **Switch in a Portainer stack (backend):**
@@ -58,7 +58,7 @@
 **Interfaces:**
 - Produces: the variable names `LIVETV_GPU_DEVICE` (on-value exactly `/dev/dri:/dev/dri`) and `LIVETV_RENDER_GID` (integer string 1..65535); defaults as in the design.
 
-- [ ] Step 1: Add a test asserting the `livetv` service in `compose.prod.yaml` has exactly `devices: ["${LIVETV_GPU_DEVICE:-/dev/null:/dev/ff-no-gpu}"]` and `group_add: ["10001", "${LIVETV_RENDER_GID:-10001}"]` (if `docker compose` is available locally, also `docker compose -f compose.prod.yaml --profile livetv config` renders with and without the two variables; otherwise a text/YAML assertion).
+- [ ] Step 1: Add a test asserting the `livetv` service in `compose.prod.yaml` has exactly `devices: ["${LIVETV_GPU_DEVICE:-/dev/null:/dev/ff-no-gpu}"]` and `group_add: ["10001", "${LIVETV_RENDER_GID:-65534}"]` (if `docker compose` is available locally, also `docker compose -f compose.prod.yaml --profile livetv config` renders with and without the two variables; otherwise a text/YAML assertion).
 - [ ] Step 2: Add a test (updater) that the drift / config check accepts the rendered livetv config with the defaults, with the generated dri overlay merged, and with the two variables set.
 - [ ] Step 3: Implement the compose change with a comment block (what the two variables are, that the switch sets them in a Portainer stack, never edit by hand unless without the switch).
 - [ ] Step 4: Run the touched tests + `npm run typecheck -w updater`; commit.
@@ -73,6 +73,7 @@
 - Consumes: Task 1 variable names and values.
 - Produces for Task 3: `POST /api/admin/livetv/gpu` answers – 202 `{ gpu, redeploy: true }` (API mode started), 409 `{ error: 'gpu_env_needed', lines: string[] }` (webhook mode), 409 `gpu_missing` | `gpu_group` | `gpu_manual_portainer` | `busy` | `foreign_stack`, 502 `portainer` | `portainer_unreachable` (with the existing redeploy failure fields). GET livetv admin state: `updater.livetv.gpu` for a Portainer stack filled as `{ mode, chosen: true|false, applied, manual, error }` from the stack env (API mode) and livetv's report, plus `portainer: 'api' | 'webhook' | null` so the web knows which flow applies.
 
+- [ ] Step 0: Updater: the generated dri overlay must never list 10001 or 65534 (base compose already has them; a duplicate group_add makes compose refuse livetv). Drop those gids from the detected list before `renderOverlay` (if nothing is left, the overlay has only the remaining ids or, when none remain, gives `devices` with no extra group: decide the smallest change that keeps `parseOverlay`/`validGids` strict and add tests in `updater/test/livetv-gpu.test.ts`). Backend: same rule for `LIVETV_RENDER_GID` (10001 or 65534 detected → leave the variable unset, still set `LIVETV_GPU_DEVICE`).
 - [ ] Step 1: Failing tests: env helper (sets both names, removes both on off, keeps every other entry and its order, keeps FF_TAG); API flow (GET stack → PUT git/redeploy body has full env with the two names, FF_TAG unchanged; web-editor stack uses PUT /api/stacks/{id} with the file); webhook flow returns lines, makes no fetch, takes no slot; no render node → gpu_missing before any Portainer call; nvidia → gpu_manual_portainer; busy slot → busy; audit `livetv.gpu` with mode and outcome only.
 - [ ] Step 2: Implement.
 - [ ] Step 3: Run the touched backend tests + `npm run typecheck -w backend` + lint on touched files; commit.
