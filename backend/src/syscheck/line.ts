@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Manuel Weißböck
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type { Ctx } from '../ctx.js';
-import { settingDef } from '../settings/registry.js';
+import { settingDef, type SettingGroup } from '../settings/registry.js';
 import { CHECK_STATUSES, type CheckGroup, type CheckId, type CheckLine, type CheckStatus } from './types.js';
 
 /**
@@ -22,6 +22,13 @@ const PARAM_KEY = /^[a-z][a-zA-Z0-9]{0,30}$/;
 const CONTAINER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const CODE = /^[a-z][a-z0-9_]{0,59}$/;
 const DOCS = /^[a-z-]+\.md(#[a-z0-9-]+)?$/;
+/**
+ * the settings that are not registry keys but a control on a settings page, linked like one ("Zur Einstellung"): LIVETV_GPU is the
+ * graphics unit switch of Admin → Live-TV → Einstellungen (stored by the updater, never in the environment, so never `locked`)
+ */
+const PAGE_SETTINGS: Readonly<Record<string, SettingGroup>> = { LIVETV_GPU: 'livetv' };
+const pageSetting = (key: string): { key: string; group: SettingGroup } | undefined =>
+  (Object.hasOwn(PAGE_SETTINGS, key) ? { key, group: PAGE_SETTINGS[key]! } : undefined);
 /** an app-internal path ('/admin/status#login'); never another origin (`//host`) */
 const HREF = /^\/(?!\/)[a-z0-9/-]*(\?[a-zA-Z0-9_=&-]*)?(#[a-z0-9-]+)?$/;
 
@@ -53,7 +60,7 @@ export type LineOpts = Partial<Omit<CheckLine, 'id' | 'group' | 'status' | 'runs
  * needs the live settings and is set by the engine (cleanLine) for every line a check returns.
  */
 export function line(id: CheckId, status: CheckStatus, o: LineOpts = {}): CheckLine {
-  const def = o.settingKey ? settingDef(o.settingKey) : undefined;
+  const def = o.settingKey ? settingDef(o.settingKey) ?? pageSetting(o.settingKey) : undefined;
   const params = safeParams(o.params);
   return {
     id, group: groupOf(id), status,

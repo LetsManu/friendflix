@@ -41,18 +41,35 @@ and never paste a `/media/l/…` address into an issue or a chat. Recordings pla
 
 ## GPU
 
-Without an overlay livetv encodes in software (libx264). For hardware encoding add one overlay.
+Without a graphics unit livetv encodes in software (libx264). To encode on the GPU, open *Admin → Live-TV → Einstellungen* and
+pick **Grafikeinheit für Live-TV**: *Aus*, *Intel · AMD* (QSV, VA-API through `/dev/dri`) or *NVIDIA* (NVENC). The option the host
+has is preselected and marked *Erkannt* (the same detection as the managed media server). *Übernehmen* stores the choice in the
+updater; while Live TV runs it is recreated with it right away (a short restart), otherwise the choice applies at the next start.
 
-**Intel / AMD (QSV, VA-API):** `compose.livetv-gpu.yaml` maps `/dev/dri` and adds the render group. Find its id and set it:
+The updater writes a small compose overlay for the `livetv` service into its own state volume (never into your stack folder) and
+adds it to the compose commands that start livetv. Intel / AMD gets `/dev/dri` and the host's render group, found automatically
+(no `RENDER_GID` to look up); NVIDIA gets the same GPU reservation as `compose.livetv-nvidia.yaml`, which needs the NVIDIA
+Container Toolkit on the host. The file is checked against its fixed template before every use; a changed file is not used.
 
-```bash
-getent group render | cut -d: -f3        # e.g. 109 -> RENDER_GID=109 in .env
-docker compose -f compose.prod.yaml -f compose.livetv-gpu.yaml --profile livetv up -d
-# or: COMPOSE_FILE=compose.prod.yaml:compose.livetv-gpu.yaml in .env
-```
+If the chosen unit cannot be used, Live TV still starts, on the processor, and both *Admin → Live-TV* and the Systemcheck
+(*Live-TV-Umwandlung*, with a button to the switch) say why: no render node under `/dev/dri`, a render node that belongs only to
+group `root`, Docker without the NVIDIA runtime, livetv that did not start with the unit, or a changed overlay file.
 
-With the GPU overlay in `COMPOSE_FILE`, every compose command needs `RENDER_GID` set, even while the profile is off. Without it compose stops with *set RENDER_GID*. **NVIDIA (NVENC):** install the NVIDIA Container Toolkit on the host,
-then add `-f compose.livetv-nvidia.yaml` (it reserves one GPU with the `gpu` and `video` capabilities).
+**Without the switch (alternative):** with a Portainer stack, without the updater, or if you prefer files, add an overlay by hand.
+It wins over the switch, which then shows read-only (*über die Compose-Datei gesetzt*).
+
+- **Intel / AMD:** `compose.livetv-gpu.yaml` maps `/dev/dri` and adds the render group. Find its id and set it:
+
+  ```bash
+  getent group render | cut -d: -f3        # e.g. 109 -> RENDER_GID=109 in .env
+  docker compose -f compose.prod.yaml -f compose.livetv-gpu.yaml --profile livetv up -d
+  # or: COMPOSE_FILE=compose.prod.yaml:compose.livetv-gpu.yaml in .env
+  ```
+
+  With this overlay in `COMPOSE_FILE`, every compose command needs `RENDER_GID` set, even while the profile is off. Without it
+  compose stops with *set RENDER_GID*.
+- **NVIDIA:** install the NVIDIA Container Toolkit on the host, then add `-f compose.livetv-nvidia.yaml` (it reserves one GPU with
+  the `gpu` and `video` capabilities).
 
 ## Ports
 

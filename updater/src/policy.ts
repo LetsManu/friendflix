@@ -5,6 +5,7 @@
  * actions are fixed, the tag comes from a channel (or a strictly checked X.Y.Z / recorded sha-<7 hex>), and the image names
  * are checked against the repository whose CI signature cosign requires.
  */
+import { LIVETV_GPU_MODES, type LivetvGpuMode } from './livetvGpu.js';
 
 /** FriendFlix services the updater pulls and recreates (bootstrap: the init container on the backend image). Never the
  *  database, Redis, the media server, the request service or Authentik. */
@@ -31,14 +32,23 @@ export function healthServices(livetv: boolean): readonly string[] {
 }
 
 export type LivetvOp = { op: 'enable' } | { op: 'disable' } | { op: 'remove'; data: boolean };
+/** the graphics unit of livetv (Admin → Live-TV → Einstellungen): one of the fixed modes, never a device, group or file */
+export type LivetvGpuOp = { op: 'gpu'; mode: LivetvGpuMode };
 
-/** Parses a livetv request body: exactly {op: 'enable'}, {op: 'disable'} or {op: 'remove', data: boolean}; anything else is refused. */
-export function parseLivetvBody(raw: unknown): LivetvOp | null {
+/**
+ * Parses a livetv request body: exactly {op: 'enable'}, {op: 'disable'}, {op: 'remove', data: boolean} or {op: 'gpu', mode: 'off' |
+ * 'dri' | 'nvidia'}; anything else is refused.
+ */
+export function parseLivetvBody(raw: unknown): LivetvOp | LivetvGpuOp | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const o = raw as Record<string, unknown>;
   const keys = Object.keys(o);
   if (o.op === 'enable' || o.op === 'disable') return keys.length === 1 ? { op: o.op } : null;
   if (o.op === 'remove') return keys.length === 2 && typeof o.data === 'boolean' ? { op: 'remove', data: o.data } : null;
+  if (o.op === 'gpu') {
+    const mode = LIVETV_GPU_MODES.find((m) => m === o.mode);
+    return keys.length === 2 && mode ? { op: 'gpu', mode } : null;
+  }
   return null;
 }
 

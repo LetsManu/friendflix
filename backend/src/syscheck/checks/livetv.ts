@@ -5,6 +5,7 @@ import { detectLivetv, livetvSystem, readLivetvSystem, type LivetvState } from '
 import { gpuAdvice, type GpuAdvice } from '../../livetv/gpu.js';
 import { EPG_MAX_AGE_MS, REFRESH_INTERVAL_MS } from '../../livetv/refresh.js';
 import { readHwAccel } from '../../livetv/status.js';
+import { updaterView, type LivetvGpuError } from '../../updater.js';
 import type { CheckEnv, GroupCheck } from '../engine.js';
 import { bad, line, type LineOpts } from '../line.js';
 import { CHECK_TIMEOUT_MS, type CheckId, type CheckLine } from '../types.js';
@@ -22,12 +23,24 @@ const STALE_MIN_MS = 26 * 3600_000;
 /** what is kept back of the group's limit for building the answer */
 const SPARE_MS = 300;
 
-/** the GPU advice that is a warning, as line codes (lower case: the engine drops anything else) */
+/**
+ * the GPU advice that is a warning, as line codes (lower case: the engine drops anything else). "Zur Einstellung" opens the graphics
+ * unit switch (Admin → Live-TV → Einstellungen, LIVETV_GPU); the manual compose overlay stays in the guide only.
+ */
 const GPU: Partial<Record<GpuAdvice['key'], LineOpts>> = {
   needsOverlay: { cause: 'gpu_needs_overlay', fix: 'gpu_needs_overlay' },
   needsRenderGid: { cause: 'gpu_needs_render_gid', fix: 'gpu_needs_render_gid' },
   needsNvidia: { cause: 'gpu_needs_nvidia', fix: 'gpu_needs_nvidia' },
 };
+/** why the graphics unit chosen with the switch is not used (the updater's code), as line causes */
+const GPU_SWITCH: Record<LivetvGpuError, LineOpts> = {
+  gpu_missing: { cause: 'gpu_switch_missing', fix: 'gpu_switch' },
+  gpu_group: { cause: 'gpu_switch_group', fix: 'gpu_switch' },
+  nvidia_missing: { cause: 'gpu_switch_nvidia', fix: 'gpu_switch' },
+  gpu_unusable: { cause: 'gpu_switch_unusable', fix: 'gpu_switch' },
+  overlay_invalid: { cause: 'gpu_switch_invalid', fix: 'gpu_switch' },
+};
+const GPU_SETTING = 'LIVETV_GPU';
 
 interface SourceStats { lists: number; listsFailed: number; listsStale: number; guides: number; guidesFailed: number; guidesStale: number }
 
@@ -76,17 +89,20 @@ async function encoderLine(env: CheckEnv, budgetMs: number): Promise<CheckLine> 
   const o = await bounded(() => Promise.all([
     env.fresh ? readLivetvSystem(env.ctx).catch(() => null) : livetvSystem(env.ctx),
     readHwAccel(env.ctx),
+    // the graphics unit switch: why the chosen one is not used (an updater that does not answer: nothing to say)
+    updaterView(env.ctx).then((v) => ('status' in v ? v.status.livetv?.gpu?.error ?? null : null), () => null),
   ]), budgetMs);
   if (!o.ok) return line(id, 'unknown', { cause: o.timeout ? 'check_timeout' : 'check_failed' });
-  const [sys, hw] = o.v;
+  const [sys, hw, gpuError] = o.v;
   if (!sys) return bad(id, 'unknown', 'livetv_no_system', { href: PAGE });
+  if (gpuError) return line(id, 'warning', { ...GPU_SWITCH[gpuError], settingKey: GPU_SETTING, docs: DOCS_GPU });
   if (hw === null) {
     // Plex has nothing to compare with: livetv itself answers, so it runs; Jellyfin that did not say (down, slow) is not checked
     return env.ctx.jf.admin.encoderSettings ? line(id, 'unknown', { cause: 'check_unavailable' }) : line(id, 'ok');
   }
   const advice = gpuAdvice(hw, sys);
   const gpu = advice.level === 'warn' ? GPU[advice.key] : undefined;
-  return gpu ? line(id, 'warning', { ...gpu, settingKey: 'LIVETV_ENCODER', docs: DOCS_GPU }) : line(id, 'ok');
+  return gpu ? line(id, 'warning', { ...gpu, settingKey: GPU_SETTING, docs: DOCS_GPU }) : line(id, 'ok');
 }
 
 function sourcesLine(s: SourceStats): CheckLine {

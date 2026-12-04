@@ -6,8 +6,9 @@
    * LIVETV_MAX_BITRATE), edited and saved through the same settings API, rows and texts as Admin → Einstellungen (no second store). A save
    * sends only the changed keys; a refusal that needs a recent sign-in asks in place (lib/account/reauth.ts) and repeats the save once.
    * Below them the SRT ports read-only (`GET /livetv/ingest`; the bind address is not known to the web) and where they are set.
-   * A deep link `?setting=<KEY>` (the Systemcheck's "Zur Einstellung", the settings search) highlights that row once it is loaded, then
-   * the address reads the plain tab again.
+   * Above them the graphics unit switch (GpuCard: stored by the updater, not a registry setting; `saved` goes to the page, which follows
+   * the job). A deep link `?setting=<KEY>` (the Systemcheck's "Zur Einstellung", the settings search; LIVETV_GPU for the switch)
+   * highlights that row once it is loaded, then the address reads the plain tab again.
    */
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
@@ -26,6 +27,11 @@
   import { LIVETV_GROUP, changedValues, errorText, moveHint, type Draft } from '#lib/admin/settings/form';
   import SettingRow from '#lib/admin/settings/SettingRow.svelte';
   import { ingestView, type IngestView } from './api';
+  import GpuCard from './GpuCard.svelte';
+  import { GPU_SETTING, type LivetvAdminState } from './state';
+
+  /** the page's Live-TV state (the switch reads the updater's part of it) */
+  export let s: LivetvAdminState | null = null;
 
   let items: SettingView[] | null = null, failed = false;
   let edits: Record<string, Draft> = {};
@@ -45,7 +51,7 @@
     following = true;
     try {
       await goto('/admin/livetv?tab=settings', { replace: true, reset: false });
-      if (items?.some((i) => i.key === key)) await highlightSetting(key);
+      if (key === GPU_SETTING || items?.some((i) => i.key === key)) await highlightSetting(key);
     } finally { following = false; }
   }
 
@@ -95,6 +101,8 @@
 </script>
 
 <div class="stack">
+  {#if s}<GpuCard {s} on:saved />{/if}
+
   <AdminCard title={$t('settings.groups.livetv')}>
     {#if failed}
       <p class="err" role="alert"><Icon name="alert" size={18} /><span>{$t('adminLive.settingsTab.loadFailed')}</span><Button variant="secondary" size="sm" icon="refresh" on:click={load}>{$t('ui.retry')}</Button></p>

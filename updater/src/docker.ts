@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { execFile } from 'node:child_process';
 import { FILE_RE } from './config.js';
+import { manualGpu, type LivetvGpuKind } from './livetvGpu.js';
 import { FF_SERVICES, IMAGE_OF, LIVETV_SERVICE, SELF_SERVICE, cosignIdentity, expectedImage, imageRepo, isOwnDigestRef, isTag, pinnedRef } from './policy.js';
 import { classifyStack, configDrift, networkName, renderedNetworks, runningNetworks, type StackInfo, type StackOrigin } from './stack.js';
 
@@ -32,6 +33,12 @@ export interface ComposeSettings {
   dockerHost: string;
   /** whether the optional livetv service is enabled (the updater's state): every compose command then adds `--profile livetv` */
   livetv?: () => boolean;
+  /**
+   * the generated GPU overlay of livetv (livetvGpu.ts): its absolute path in the state directory when one is to be used, already read
+   * back against its template; null = none. Added as the last `-f` of the commands that render or start livetv, never while the
+   * compose files name a manual overlay (compose.livetv-gpu.yaml / compose.livetv-nvidia.yaml: those win).
+   */
+  livetvGpu?: () => string | null;
   /**
    * the updater's own container (HOSTNAME: Docker sets it to the container id). Only used to tell whose stack it is when the
    * compose files cannot be read: on a Portainer stack the bind of `.` is an empty directory on the host (Portainer keeps the
@@ -68,7 +75,17 @@ function onlyLivetv(services: readonly string[]): void {
 /** The fixed command lines. Every argument is a constant, a validated tag or a value read back from Docker itself. */
 export class Docker {
   private active: readonly string[];
+  /** the files the stack was last started with, as the last look at its labels found them (null: not read yet, or not ours) */
+  private recorded: readonly string[] | null = null;
   constructor(private readonly s: ComposeSettings, private readonly run: Runner) { this.active = s.files; }
+
+  /**
+   * the manual GPU overlay the stack's compose files name (compose.livetv-gpu.yaml: dri, compose.livetv-nvidia.yaml: nvidia), from
+   * the files the last job or status read settled on; null = none (the switch in Admin → Live-TV applies)
+   */
+  manualGpu(): LivetvGpuKind | null {
+    return manualGpu(this.recorded ?? this.active);
+  }
 
   /** the compose files the next commands use */
   get files(): readonly string[] { return this.active; }
@@ -92,7 +109,9 @@ export class Docker {
     }
     const st = rows.find((p) => p.service === 'backend');
     const labels = st ? await this.labels(st.name) : null;
-    return { ...classifyStack(labels, this.s.projectDir), labels };
+    const o = classifyStack(labels, this.s.projectDir);
+    if (o.stack === 'own') this.recorded = (this.s.autoFiles ? this.filesOf(labels) : null) ?? this.s.files;
+    return { ...o, labels };
   }
 
   /**
@@ -202,17 +221,29 @@ export class Docker {
   /**
    * `livetv`: add the livetv profile. Unset: while livetv is enabled (s.livetv). A command that names the livetv service sets it
    * (an enable runs before the state says enabled; compose renders and starts a profile's service only with its profile).
+   * `gpu`: the command renders or starts livetv (`config`, `up` naming it): the generated GPU overlay follows the files when one is
+   * set and the files name no manual overlay. Never on a listing, stop or remove (those do not need it, and compose files from before
+   * livetv would make the overlay's lone service fail them).
    */
-  private compose(tag: string | undefined, args: readonly string[], timeoutMs: number, o: { files?: readonly string[]; livetv?: boolean } = {}): Promise<RunResult> {
+  private compose(tag: string | undefined, args: readonly string[], timeoutMs: number, o: { files?: readonly string[]; livetv?: boolean; gpu?: boolean } = {}): Promise<RunResult> {
     const files = o.files ?? this.active;
     const livetv = o.livetv || this.s.livetv?.() === true;
-    const base = ['compose', '--project-directory', this.s.projectDir, ...files.flatMap((f) => ['-f', `${this.s.projectDir}/${f}`]),
+    const overlay = o.gpu ? this.gpuOverlay(files) : null;
+    const base = ['compose', '--project-directory', this.s.projectDir, ...files.flatMap((f) => ['-f', `${this.s.projectDir}/${f}`]), ...(overlay ? ['-f', overlay] : []),
       ...(this.s.projectName ? ['-p', this.s.projectName] : []), '--profile', 'updater', ...(livetv ? ['--profile', LIVETV_SERVICE] : []), '--ansi', 'never'];
     return this.run('docker', [...base, ...args], { env: this.env(tag), timeoutMs });
   }
 
-  private static names(services: readonly string[]): { livetv: boolean } {
-    return { livetv: services.includes(LIVETV_SERVICE) };
+  /** the generated overlay's path for these files: none while they name a manual overlay; only an absolute path outside the project */
+  private gpuOverlay(files: readonly string[]): string | null {
+    if (manualGpu(files)) return null;
+    const p = this.s.livetvGpu?.() ?? null;
+    return p && /^\/[A-Za-z0-9._/-]{1,250}\.yaml$/.test(p) && !p.split('/').includes('..') && !p.startsWith(`${this.s.projectDir}/`) ? p : null;
+  }
+
+  private static names(services: readonly string[]): { livetv: boolean; gpu: boolean } {
+    const livetv = services.includes(LIVETV_SERVICE);
+    return { livetv, gpu: livetv };
   }
 
   /** `compose config --format json` with the livetv profile when `services` names it; compose_config when it fails */

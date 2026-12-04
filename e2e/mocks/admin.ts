@@ -180,6 +180,15 @@ export interface LivetvMock {
   status: LtvStatusMock;
   /** the *Aufnahmen* tab (Phase 3 Task 11): backend livetv/recroutes.ts recordingAdminRoutes */
   rec: RecAdminMock;
+  /**
+   * the graphics unit switch (Einstellungen, backend POST /api/admin/livetv/gpu): what the updater keeps (null = one from before the
+   * switch), what GET /api/admin/livetv/gpu finds on the host, the POSTed modes; a livetv-gpu job ends with `gpuError` set as the
+   * updater's reason (null: the unit is applied)
+   */
+  gpu: { mode: 'off' | 'dri' | 'nvidia'; chosen: boolean; applied: 'dri' | 'nvidia' | null; manual: 'dri' | 'nvidia' | null; error: string | null } | null;
+  gpuHw: { dri: { found: boolean; vendor: 'intel' | 'amd' | 'other' | null }; nvidia: boolean };
+  gpuPosts: string[];
+  gpuError: string | null;
 }
 /** Admin → Live-TV → Aufnahmen: storage, the Jellyfin libraries with their folders, the metadata list, and the writes made */
 export interface RecAdminMock {
@@ -601,6 +610,7 @@ export function livetvMock(): LivetvMock {
     installed: false, wanted: false, offerHidden: false, updater: true, stack: 'own', ltState: 'absent', ltError: null, ltOld: false, updaterError: null, job: null, tick: 0, jobPolls: 2, outcome: 'succeeded', failCode: null,
     benchmark: null, advice: null, refuse: null, failedSources: 0, detectLag: 0, offLag: 2, lagLeft: 0, lagTo: true, gets: 0, posts: [], area: livetvAreaMock(), status: ltvStatusMock(),
     rec: recAdminMock(),
+    gpu: { mode: 'off', chosen: false, applied: null, manual: null, error: null }, gpuHw: { dri: { found: false, vendor: null }, nvidia: false }, gpuPosts: [], gpuError: null,
   };
 }
 
@@ -915,7 +925,13 @@ function livetvState(lt: LivetvMock) {
   // like the backend's cached detection; the updater's own state changes at once
   if (lt.job?.state === 'running' && String(lt.job.action).startsWith('livetv-')) {
     if (advanceLivetvJob(lt.job, lt.tick++, lt.jobPolls, lt.outcome, lt.failCode)) {
-      if (lt.job.state === 'succeeded') {
+      if (lt.job.action === 'livetv-gpu') {
+        // a new graphics unit: livetv recreated (it stays installed); the updater says what the start got
+        if (lt.gpu && lt.job.state === 'succeeded') {
+          const unit = lt.gpu.mode === 'off' || lt.gpuError ? null : lt.gpu.mode;
+          lt.gpu = { ...lt.gpu, applied: unit, error: lt.gpu.mode === 'off' ? null : lt.gpuError };
+        }
+      } else if (lt.job.state === 'succeeded') {
         if (lt.job.action === 'livetv-enable') { if (lt.detectLag > 0) { lt.lagLeft = lt.detectLag; lt.lagTo = true; } else install(); }
         else {
           lt.ltState = lt.job.action === 'livetv-remove' ? 'absent' : 'disabled'; lt.ltError = null;
@@ -930,6 +946,7 @@ function livetvState(lt: LivetvMock) {
       available: lt.updater && !lt.updaterError, stack: lt.updater && !lt.updaterError ? lt.stack : null, job: lt.updater && !lt.updaterError ? lt.job : null,
       error: lt.updater ? lt.updaterError : null,
       livetv: lt.updater && !lt.ltOld && !lt.updaterError ? { state: lt.ltState, container: lt.installed ? 'running' : null, error: lt.ltError } : null,
+      gpu: lt.updater && !lt.ltOld && !lt.updaterError ? lt.gpu : null,
     },
     envLine: ENV_LINE, benchmark: lt.installed ? lt.benchmark : null,
     gpu: { jellyfin: lt.installed ? 'qsv' : null, livetv: lt.installed ? { driver: 'iHD', devices: 1 } : null, advice: lt.installed ? lt.advice : null },
@@ -952,6 +969,21 @@ function livetvRoute(lt: LivetvMock, m: string, p: string, sp: URLSearchParams, 
     lt.job = livetvJob(path === 'enable' ? 'livetv-enable' : body?.removeImage ? 'livetv-remove' : 'livetv-disable');
     if (path === 'enable') lt.wanted = true; else lt.wanted = false;
     return J({ job: lt.job, wanted: path === 'enable' }, 202);
+  }
+  if (p === '/api/admin/livetv/gpu' && m === 'GET') return lt.updater ? J(lt.gpuHw) : J({ error: 'no_updater' }, 409);
+  if (p === '/api/admin/livetv/gpu' && m === 'POST') {
+    lt.gpuPosts.push(body?.mode);
+    if (lt.refuse) { const r = lt.refuse; lt.refuse = null; return J({ error: r.error }, r.status); }
+    if (!lt.updater) return J({ error: 'no_updater' }, 409);
+    if (lt.stack === 'foreign') return J({ error: 'foreign_stack' }, 409);
+    if (!lt.gpu) return J({ error: 'updater_outdated' }, 409);
+    if (lt.gpu.manual) return J({ error: 'gpu_manual' }, 409);
+    if (lt.job?.state === 'running') return J({ error: 'busy' }, 409);
+    lt.gpu = { ...lt.gpu, mode: body.mode, chosen: true, error: null };
+    if (lt.ltState !== 'enabled') return J({ gpu: lt.gpu, job: null });
+    lt.tick = 0;
+    lt.job = livetvJob('livetv-gpu');
+    return J({ gpu: lt.gpu, job: lt.job }, 202);
   }
   return ltvStatusRoute(lt.status, m, p, J) ?? livetvAreaRoute(lt.area, lt.installed, m, p, sp, body, J);
 }
