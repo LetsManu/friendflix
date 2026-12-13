@@ -51,16 +51,23 @@ export const connectMqtt: ConnectFn = (c, will) =>
 const PROBE_MS = 5000;
 const NETWORK = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH', 'ECONNRESET', 'EAI_AGAIN']);
 
-/** An error of the client as a probe result; never the message (it can quote the connect options). */
-function failure(e: unknown): ProbeResult {
+export type MqttErrorCode = 'unreachable' | 'unauthorized' | 'timeout' | 'invalid';
+/** An error of the client as a short code (`invalid` = TLS); only its `code`, never the message (it can quote the connect options). */
+export function mqttErrorCode(e: unknown): MqttErrorCode {
   const code = (e as { code?: unknown } | null)?.code;
-  if (code === 4 || code === 5) return fail('unauthorized');
+  if (code === 4 || code === 5) return 'unauthorized';
   if (typeof code === 'string') {
-    if (NETWORK.has(code)) return fail('unreachable');
-    if (code === 'ETIMEDOUT') return fail('timeout');
-    if (/^(ERR_TLS|ERR_SSL|CERT_|DEPTH_ZERO|UNABLE_TO_|SELF_SIGNED)/.test(code)) return fail('invalid', 'tls');
+    if (NETWORK.has(code)) return 'unreachable';
+    if (code === 'ETIMEDOUT') return 'timeout';
+    if (/^(ERR_TLS|ERR_SSL|CERT_|DEPTH_ZERO|UNABLE_TO_|SELF_SIGNED)/.test(code)) return 'invalid';
   }
-  return fail('unreachable');
+  return 'unreachable';
+}
+
+/** An error of the client as a probe result. */
+function failure(e: unknown): ProbeResult {
+  const code = mqttErrorCode(e);
+  return code === 'invalid' ? fail('invalid', 'tls') : fail(code);
 }
 
 /** Connects without a will, publishes a non-retained `ok` to `friendflix/probe` (never the status topic) and ends gracefully. Never throws; `detail` never holds the password. */

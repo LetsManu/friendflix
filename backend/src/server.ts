@@ -61,6 +61,7 @@ import { mediaManagedTick } from './mediaserver/firstRun.js';
 import { moveTick } from './mediaserver/move.js';
 import { mediaPinTick } from './mediaserver/pinTick.js';
 import { joinedStopsSettled } from './cast.js';
+import { createPublisher, type Publisher } from './homeassistant/publisher.js';
 
 // the bootstrap keys open the database: env (incl. VAR_FILE) wins, else the bootstrap volume written by the init container (a missing
 // file stops the start, naming the file); the settings store then layers the saved settings over env
@@ -127,6 +128,10 @@ if (akMissing) app.log.warn({ missing: akMissing }, `Authentik invitations disab
 else if (!cfg.AUTHENTIK_URL) app.log.info('Authentik invitations off: invited people need an existing Authentik account');
 
 const timers: NodeJS.Timeout[] = [];
+// Home Assistant (MQTT): one publisher in the instance that owns the background jobs (one connection, one last will); it keeps its own
+// timers (2-s playback tick, 30-s device refresh, reconnect backoff) and restarts on a change of its settings (HA_KIDS alone applies live)
+let haPublisher: Publisher | undefined;
+let offHa: () => void = () => undefined;
 // every tick returns early while setup is incomplete or a run-required setting is missing (isOperational, spec Part E1)
 const op = () => isOperational(ctx);
 timers.push(setInterval(() => { if (op()) parties.tick(); }, 1000));
@@ -267,6 +272,10 @@ if (cfg.BACKGROUND_JOBS === 'true') {
     timers.push(setInterval(() => { if (op()) void recoIndexDue(ctx); }, 60_000));
   }, 90_000);
   timers.push(recoStart);
+  const ha = createPublisher(ctx, { log: app.log });
+  haPublisher = ha;
+  offHa = settings.onChange(['HA_ENABLED', 'HA_MQTT_HOST', 'HA_MQTT_PORT', 'HA_MQTT_TLS', 'HA_MQTT_USER', 'HA_MQTT_PASSWORD', 'HA_DISCOVERY_PREFIX', 'HA_KIDS'], () => ha.apply());
+  void ha.start();
 }
 for (const sig of ['SIGTERM', 'SIGINT'] as const) {
   process.on(sig, () => {
@@ -275,8 +284,11 @@ for (const sig of ['SIGTERM', 'SIGINT'] as const) {
     stopRecoIndex();
     offPush();
     offUpdater();
-    // continuous AirPlay stops a logout / revoke started in the background reach the media server first (at most 5 s)
+    offHa();
+    // continuous AirPlay stops a logout / revoke started in the background reach the media server first (at most 5 s); the Home
+    // Assistant publisher says `offline` and ends its connection (bounded)
     void joinedStopsSettled(5_000).catch(() => undefined)
+      .then(() => haPublisher?.stop()).catch(() => undefined)
       .then(() => live.close()).catch(() => undefined)
       .then(() => settings.close()).catch(() => undefined)
       .then(() => app.close()).then(() => process.exit(0));
