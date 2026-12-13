@@ -235,29 +235,81 @@ describe('Home Assistant publisher', () => {
     expect(b.clients).toHaveLength(1);
   });
 
-  it('a new broker clears on the old connection before the new one starts; HA_KIDS alone keeps the connection', async () => {
+  it('HA_KIDS alone keeps the connection', async () => {
     await addDevice('Wohnzimmer TV');
     const { p, b } = await running();
+    const from = b.ops.length;
     conf = on({ HA_KIDS: 'true' });
     await p.apply();
     expect(b.clients).toHaveLength(1);
-    expect(b.ops.some((o) => o.kind === 'end')).toBe(false);
-    const from = b.ops.length;
-    conf = on({ HA_KIDS: 'true', HA_MQTT_HOST: 'mqtt.example.com', HA_DISCOVERY_PREFIX: 'ha2' });
-    await p.apply();
-    const old = b.ops.slice(from).filter((o) => o.client === 0);
-    expect(old.at(-1)).toMatchObject({ kind: 'end', force: false });
-    expect(old.at(-2)).toMatchObject({ topic: AVAIL, payload: 'offline' });
-    expect(old.filter((o) => o.payload === '').map((o) => o.topic)).toContain(`${PREFIX}/sensor/friendflix/server_streams/config`);
-    expect(b.clients).toHaveLength(2);
-    expect(b.last().conn).toMatchObject({ host: 'mqtt.example.com', prefix: 'ha2' });
-    expect(b.ops.slice(from).findIndex((o) => o.client === 1)).toBe(-1); // nothing on the new one before its connect
-    b.last().emit('connect');
-    const fresh = b.pubs(from).filter((o) => o.client === 1);
-    expect(fresh.some((o) => o.topic === 'ha2/sensor/friendflix/server_streams/config')).toBe(true);
-    expect(fresh.some((o) => o.topic!.startsWith(`${PREFIX}/`))).toBe(false);
+    expect(b.ops.slice(from)).toEqual([]);
     await p.stop();
   });
+
+  for (const [what, change, prefix] of [
+    ['another broker host', { HA_MQTT_HOST: 'mqtt.example.com' }, PREFIX],
+    ['another discovery prefix', { HA_DISCOVERY_PREFIX: 'ha2' }, 'ha2'],
+  ] as const) {
+    it(`${what} clears on the old connection before the new one starts`, async () => {
+      const d = await addDevice('Wohnzimmer TV');
+      await setLive(ctx, movie(d));
+      const { p, b } = await running();
+      const key = await keyOf(d);
+      const sent = new Set(b.pubs().filter((o) => o.retain && o.payload !== '' && o.topic !== AVAIL).map((o) => o.topic!));
+      const from = b.ops.length;
+      conf = on(change);
+      await p.apply();
+      const old = b.ops.slice(from).filter((o) => o.client === 0);
+      expect(new Set(old.slice(0, sent.size).filter((o) => o.payload === '' && o.retain).map((o) => o.topic))).toEqual(sent);
+      expect(old.slice(sent.size)).toEqual([
+        expect.objectContaining({ kind: 'pub', topic: AVAIL, payload: 'offline', retain: true }),
+        expect.objectContaining({ kind: 'end', force: false }),
+      ]);
+      expect(b.clients).toHaveLength(2);
+      expect(b.last().conn).toMatchObject({ host: change.HA_MQTT_HOST ?? '192.0.2.10', prefix });
+      expect(b.ops.slice(from).findIndex((o) => o.client === 1)).toBe(-1); // nothing on the new one before its connect
+      b.last().emit('connect');
+      const fresh = b.pubs(from).filter((o) => o.client === 1);
+      expect(fresh.some((o) => o.topic === `${prefix}/sensor/friendflix/server_streams/config`)).toBe(true);
+      expect(fresh.some((o) => o.topic === `${prefix}/sensor/friendflix/${key}_playback/config`)).toBe(true);
+      if (prefix !== PREFIX) expect(fresh.some((o) => o.topic!.startsWith(`${PREFIX}/`))).toBe(false);
+      await p.stop();
+    });
+  }
+
+  for (const [what, change] of [
+    ['the password', { HA_MQTT_PASSWORD: 'neues-passwort-0815' }],
+    ['the user', { HA_MQTT_USER: 'ha-user' }],
+    ['the port', { HA_MQTT_PORT: 1884 }],
+    ['TLS', { HA_MQTT_TLS: 'true' }],
+  ] as const) {
+    it(`a change of ${what} reconnects without clearing and republishes`, async () => {
+      const d = await addDevice('Wohnzimmer TV');
+      await setLive(ctx, movie(d));
+      const { p, b } = await running();
+      const key = await keyOf(d);
+      const from = b.ops.length;
+      conf = on(change);
+      await p.apply();
+      expect(b.ops.slice(from).some((o) => o.kind === 'pub' && o.payload === '')).toBe(false); // no entity deleted in Home Assistant
+      expect(b.ops.slice(from).filter((o) => o.client === 0)).toEqual([
+        expect.objectContaining({ kind: 'pub', topic: AVAIL, payload: 'offline', retain: true }),
+        expect.objectContaining({ kind: 'end', force: false }),
+      ]);
+      expect(b.clients).toHaveLength(2);
+      expect(b.last().conn).toMatchObject({ host: '192.0.2.10', prefix: PREFIX, ...('HA_MQTT_PORT' in change ? { port: 1884 } : {}), ...('HA_MQTT_TLS' in change ? { tls: true } : {}) });
+      b.last().emit('connect');
+      const fresh = b.pubs(from).filter((o) => o.client === 1);
+      expect(fresh[0]).toMatchObject({ topic: AVAIL, payload: 'online' });
+      const want = [...discovery(PREFIX, 'de', { key, userId: d.userId, deviceId: d.deviceId, name: 'Wohnzimmer TV', client: 'tizen' }), ...serverDiscovery(PREFIX, 'de')];
+      expect(fresh.filter((o) => o.topic!.endsWith('/config')).map((o) => o.topic).sort()).toEqual(want.map((w) => w.topic).sort());
+      expect(fresh.find((o) => o.topic === playback(key))).toMatchObject({ payload: 'playing', retain: true });
+      expect(fresh.some((o) => o.payload === '')).toBe(false);
+      await step(2000); // the playback state carries over: no new started event
+      expect(b.pubs(from).filter((o) => o.topic === event(key))).toEqual([]);
+      await p.stop();
+    });
+  }
 
   it('removed device is cleared; a renamed one gets a new config', async () => {
     const gone = await addDevice('Wohnzimmer TV');

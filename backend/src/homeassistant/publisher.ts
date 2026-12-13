@@ -20,7 +20,7 @@ export interface HaStatus { state: 'off' | 'connecting' | 'connected' | 'error';
 export interface Publisher {
   start(): Promise<void>;
   stop(): Promise<void>;
-  /** settings changed: a changed connection (or HA off) clears the retained topics on the old connection, ends it and starts again */
+  /** settings changed: HA off, another host or another prefix clears the retained topics on the old connection first; any other change of the connection reconnects without clearing */
   apply(): Promise<void>;
   /** a server value (Task 5): a retained one is kept and published again on every connect; a non-retained one only while connected */
   publishServer(topic: string, payload: string, retain: boolean): void;
@@ -390,7 +390,7 @@ export function createPublisher(ctx: Ctx, deps: { connect?: ConnectFn; now?: () 
     open();
   };
 
-  /** stops the timers and the connection; `clear`: HA is off, so its retained topics go and the playback state starts over */
+  /** stops the timers and the connection; `clear` (HA off, another host or prefix): its retained topics go and the playback state starts over */
   const end = async (clear: boolean) => {
     running = false;
     clearInterval(tickTimer);
@@ -424,7 +424,9 @@ export function createPublisher(ctx: Ctx, deps: { connect?: ConnectFn; now?: () 
     apply: () => serial(async () => {
       const next = haConn(ctx.cfg);
       if (running && next && sameConn(next, conn)) return; // e.g. HA_KIDS alone: the next tick reads it
-      if (running) await end(true);
+      // the retained topics go only with HA off, another broker host or another discovery prefix: an empty config deletes the entity in
+      // Home Assistant (areas, renamed entity ids, automations). Port, TLS, user or password: the same broker, reconnect without clearing.
+      if (running) await end(!next || !conn || next.host !== conn.host || next.prefix !== conn.prefix);
       conn = null;
       await begin();
     }),
