@@ -74,6 +74,8 @@ The owner approved approach 1 in chat ("sounds good …").
   (unreachable, refused login, TLS failure, timeout 5 s).
 - Status line: connected / connecting / error with the last error and since when.
 - Saving applies at once (reconnect with the new settings), no restart.
+- Switching the integration off or changing broker, port, user or discovery prefix: first, on the old connection, clear
+  every retained topic FriendFlix published (discovery configs, states) and publish `offline`; then disconnect and apply.
 
 ### Per-device opt-in (the user's own device settings)
 
@@ -81,14 +83,16 @@ The owner approved approach 1 in chat ("sounds good …").
   while the admin switched the integration on. Off by default. Stored on the device row (`devices.ha boolean not null
   default false`).
 - Only the device's own user can switch it. Admins don't switch other people's devices.
-- Turning it off, deleting or forgetting the device removes its entities in Home Assistant (empty retained discovery
-  configs) and its retained state.
+- Turning it off, deleting or forgetting the device, or deleting the user removes its entities in Home Assistant (empty
+  retained discovery configs) and its retained state.
+- The flag stays when the admin switches the integration off; switching it on again brings those devices back.
 
 ### Topics and identity
 
 - Availability: `friendflix/status` — `online` retained on connect, last will `offline` retained.
-- Device key: first 12 hex chars of `sha256(APP_ENC_KEY-derived salt + user id + device id)`. Stable, not reversible,
-  never the cookie value.
+- Device key: first 12 hex chars of `HMAC-SHA256(salt, user id + ":" + device id)`. The salt is 16 random bytes created
+  on first enable and stored with the Home Assistant settings, so a key rotation does not rename entities. Stable, not
+  reversible, never the cookie value.
 - Discovery `unique_id`s: `friendflix_<key>_playback`, `friendflix_<key>_event`, `friendflix_server_<name>`.
 - Home Assistant device name for a FriendFlix device: its user-set name (`devices.name`), else its label
   (`devices.label`). Rename updates the discovery config. Model: the client kind (`web`, `tizen`, `webos`, `firetv`,
@@ -120,19 +124,25 @@ The owner approved approach 1 in chat ("sounds good …").
 
 ### When playback events fire
 
-- Source of truth: the playback reports (`POST /api/playback/start|progress|stop`, `playbackReport` in
-  `routes/media.ts`) and the Live TV views (`livetv/tokens.ts`), both of which already write the `Live` record with
-  `deviceId`.
-- A new bus event carries (user, profile, deviceId, Live snapshot, kind). The publisher keeps the last state per device
-  key and emits: first report of a play session = `started`; `isPaused` flipping = `paused`/`resumed`; stop report =
-  `stopped`; switching to another play session on the same device = `stopped` for the old one, then `started`.
-- A sweep every 15 s compares with `listLive`: a device whose play session expired (player closed without a stop
-  report, TTL 45 s) goes `idle` with a `stopped` event.
-- Cast/AirPlay hand-offs (`via`) report for the device that casts, as the Live record does today.
-- Kids profile (profile with kids flag) on an opted-in device: nothing is published unless "Kinderprofile melden" is on;
-  while off, the device shows `idle`.
-- Probe reports (`probe: true`) never publish.
-- Media server sessions outside FriendFlix's player (`source: 'jellyfin'`) have no FriendFlix device; not published.
+- Source of truth: the `Live` records in kv (`listLive`), which the playback reports (`POST /api/playback/start|progress|stop`,
+  `playbackReport` in `routes/media.ts`) and the Live TV views (`livetv/tokens.ts`) already write with `deviceId`. Reading
+  kv instead of hooking the request path covers every source and every backend replica the same way.
+- The publisher runs only in the backend with `BACKGROUND_JOBS=true` (extra replicas run with `false`), so there is one
+  MQTT connection and one last will. It reads `listLive` every 2 s and diffs per device key against its last state:
+  a new play session = `started`; `isPaused` flipping = `paused`/`resumed`; a play session gone (stop report clears it,
+  or the 45 s TTL ran out) = `stopped`; another play session on the same device = `stopped` for the old one, then
+  `started`. Live TV never pauses.
+- `Live` gains `kids?: boolean`, written where the record is written (both places know the profile: `playbackReport`
+  gets it with the request, `livetv/tokens.ts` loads it in `rightsOf`). A record without the field counts as not kids.
+- Several play sessions on one device: the sensor shows the newest by start; when it ends, the other one shows again
+  (without a new `started` event).
+- Cast/AirPlay (`via`): reports for the device that casts, as the Live record does today, with attribute
+  `via: chromecast|airplay`. TV apps (Tizen, webOS, Fire TV, Android) are FriendFlix devices of their own, which is the
+  main case for dimming lights.
+- Kids profile on an opted-in device: nothing is published unless "Kinderprofile melden" is on; while off, the device
+  shows `idle`.
+- Probe reports (`probe: true`) never publish. Media server sessions outside FriendFlix's player
+  (`source: 'jellyfin'`) have no FriendFlix device; not published.
 
 ### Connection behavior
 
@@ -155,6 +165,10 @@ The owner approved approach 1 in chat ("sounds good …").
 - MQTT client: the `mqtt` package (MQTT.js) in `backend/` is the default pick; a different small, maintained client is
   fine if it supports last will, retain, TLS and reconnect.
 - Module layout under `backend/src/homeassistant/`, the bus event's exact name and shape.
-- Where exactly the request-available and recording-finished hooks attach (existing notification code paths).
+- Where exactly the request-available and recording-finished hooks attach: the notification code for "available"
+  (`backend/src/notifications/`) and the Live TV recording code (`backend/src/livetv/recordings.ts`, `recsched.ts`). Adding
+  a hook or a bus event where none exists is in scope. Systemcheck reads the cached `buildSnapshot` (`health.ts`,
+  `worstOf`); update available reads the state the Admin update card shows; recordings running counts recordings in
+  state recording.
 - Admin card and device-switch component structure, following the existing Admin settings cards.
 - Test approach for the publisher (fake client capturing publishes is expected; no real broker in CI).
