@@ -381,13 +381,14 @@ describe('saved credentials never go to a new host without re-authentication', (
   const stale = () => h.reauth(h.admin, Date.now() - 20 * 60_000);
   const test = (group: string, values: Record<string, unknown>) => h.as(h.admin, 'POST', '/api/admin/settings/test', { group, values });
 
-  it('every secret of the registry is a credential with destinations or one without (and every destination is a URL setting or the SMTP server)', () => {
+  it('every secret of the registry is a credential with destinations or one without (and every destination is a URL setting, the SMTP server or the MQTT broker)', () => {
     const secrets = SETTINGS.filter((d) => d.secret).map((d) => d.key).sort();
     expect([...Object.keys(CREDENTIAL_DESTINATIONS), ...NO_DESTINATION].sort()).toEqual(secrets);
     for (const [cred, dests] of Object.entries(CREDENTIAL_DESTINATIONS)) {
       expect(dests.length).toBeGreaterThan(0);
-      // the SMTP password goes to host + port + TLS mode (three settings, none a URL)
-      for (const d of dests) expect(cred === 'MAIL_SMTP_PASSWORD' ? settingDef(d)?.group : settingDef(d)?.kind, d).toBe(cred === 'MAIL_SMTP_PASSWORD' ? 'mail' : 'url');
+      // the SMTP and MQTT passwords go to host + port + TLS mode (three settings of their group, none a URL)
+      const group = cred === 'MAIL_SMTP_PASSWORD' ? 'mail' : cred === 'HA_MQTT_PASSWORD' ? 'homeassistant' : undefined;
+      for (const d of dests) expect(group ? settingDef(d)?.group : settingDef(d)?.kind, d).toBe(group ?? 'url');
     }
   });
 
@@ -402,6 +403,18 @@ describe('saved credentials never go to a new host without re-authentication', (
     expect(redirectsSavedCredential(mail, { ...mail, MAIL_SMTP_HOST: EVIL, MAIL_SMTP_PASSWORD: 'typed-for-the-new-host' })).toBe(false);
     expect(redirectsSavedCredential(mail, mail)).toBe(false);
     for (const k of ['MAIL_SMTP_HOST', 'MAIL_SMTP_PORT', 'MAIL_SMTP_TLS', 'MAIL_SMTP_PASSWORD']) expect(needsReauth([k]), k).toBe(true);
+  });
+
+  it('changing the MQTT broker with a saved password needs a fresh sign-in', () => {
+    expect(CREDENTIAL_DESTINATIONS.HA_MQTT_PASSWORD).toEqual(['HA_MQTT_HOST', 'HA_MQTT_PORT', 'HA_MQTT_TLS']);
+    const ha = { ...cfg, HA_ENABLED: 'true' as const, HA_MQTT_HOST: 'mqtt.example.com', HA_MQTT_PORT: 1883, HA_MQTT_TLS: 'false' as const, HA_MQTT_USER: 'anna',
+      HA_MQTT_PASSWORD: 'saved-mqtt-password' };
+    expect(redirectsSavedCredential(ha, { ...ha, HA_MQTT_HOST: EVIL })).toBe(true);
+    expect(redirectsSavedCredential(ha, { ...ha, HA_MQTT_PORT: 1884 })).toBe(true);
+    expect(redirectsSavedCredential(ha, { ...ha, HA_MQTT_TLS: 'true' })).toBe(true);
+    expect(redirectsSavedCredential(ha, { ...ha, HA_KIDS: 'true' })).toBe(false);
+    expect(redirectsSavedCredential(ha, { ...ha, HA_MQTT_HOST: EVIL, HA_MQTT_PASSWORD: 'typed-for-the-new-broker' })).toBe(false);
+    for (const k of ['HA_MQTT_HOST', 'HA_MQTT_PORT', 'HA_MQTT_TLS', 'HA_MQTT_PASSWORD']) expect(needsReauth([k]), k).toBe(true);
   });
 
   it('a saved PLEX_TOKEN never goes to a new PLEX_URL without re-authentication', async () => {
@@ -436,7 +449,7 @@ describe('saved credentials never go to a new host without re-authentication', (
 
   // only the instance's own media kind (another kind's keys are refused as unknown, see '... only the active media server')
   const ownKind = ([cred]: [string, readonly string[]]) => !mediaSettings().some((d) => d.key === cred) || mediaSetupKeys(cfg).includes(cred);
-  it.each(Object.entries(CREDENTIAL_DESTINATIONS).filter(ownKind).flatMap(([cred, dests]) => dests.map((d) => [cred, d] as const)))('%s -> %s', async (cred, dest) => {
+  it.each(Object.entries(CREDENTIAL_DESTINATIONS).filter(ownKind).filter(([cred]) => cred !== 'HA_MQTT_PASSWORD').flatMap(([cred, dests]) => dests.map((d) => [cred, d] as const)))('%s -> %s', async (cred, dest) => {
     // the credential is saved (env or database) and the destination changes
     const c = h.env.ctx.cfg as Record<string, unknown>;
     if (!c[cred]) await h.env.ctx.settings.save({ [cred]: `saved-${cred}` }, null);
@@ -468,6 +481,24 @@ describe('saved credentials never go to a new host without re-authentication', (
     } finally {
       await smtp?.close();
     }
+  });
+});
+
+// the MQTT broker password: its own harness (the Test route's rate limit is per app), a closed local port stands in for the new broker
+describe('a saved HA_MQTT_PASSWORD never goes to a new broker without re-authentication', () => {
+  const h = harness();
+  const stale = () => h.reauth(h.admin, Date.now() - 20 * 60_000);
+  const test = (values: Record<string, unknown>) => h.as(h.admin, 'POST', '/api/admin/settings/test', { group: 'homeassistant', values });
+  const saved = { HA_ENABLED: true, HA_MQTT_HOST: '127.0.0.1', HA_MQTT_PORT: 1, HA_MQTT_TLS: false };
+  const before: Record<string, unknown> = { HA_MQTT_HOST: 'mqtt.example.com', HA_MQTT_PORT: 2, HA_MQTT_TLS: true };
+  it.each(CREDENTIAL_DESTINATIONS.HA_MQTT_PASSWORD!.map((d) => [d] as const))('HA_MQTT_PASSWORD -> %s', async (dest) => {
+    await h.env.ctx.settings.save({ ...saved, [dest]: before[dest], HA_MQTT_PASSWORD: 'saved-HA_MQTT_PASSWORD' }, null);
+    await stale();
+    const url = saved[dest as keyof typeof saved];
+    expect((await h.put({ [dest]: url })).statusCode).toBe(401);
+    expect((await test({ [dest]: url })).statusCode).toBe(401);
+    // the admin typed the password for the new broker themselves: a Test needs no re-authentication (and fails fast: nothing listens there)
+    expect((await test({ [dest]: url, HA_MQTT_PASSWORD: 'typed-credential' })).statusCode).toBe(200);
   });
 });
 
