@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { getLive } from '../src/live.js';
+import { getLive, setLive } from '../src/live.js';
+import { diffPlayback, type HaDevice } from '../src/homeassistant/model.js';
 import { jfUserFor } from '../src/profiles.js';
 import { playbackReport } from '../src/routes/media.js';
 import type { ProfileRow } from '../src/types.js';
@@ -13,6 +14,7 @@ import { ENC_KEY, makeEnv, type TestEnv } from './helpers.js';
 
 // Home Assistant: the per-device opt-in and the kids flag on live records
 const FILM = 'f1'.repeat(16);
+const EPISODE = 'e2'.repeat(16);
 const MS = 'b'.repeat(32);
 
 type Sess = { cookies: Record<string, string>; csrf: string };
@@ -24,8 +26,11 @@ let pid = '';
 
 beforeAll(async () => {
   env = await makeEnv({
-    'GET /Users/[^/]+/Items/[^/]+': () => ({ json: { Id: FILM, Name: 'Saltmarsh Light', Type: 'Movie', RunTimeTicks: 28_320_000_000 } }),
+    'GET /Users/[^/]+/Items/[^/]+': (u) => (u.pathname.endsWith(EPISODE)
+      ? { json: { Id: EPISODE, Name: 'Pilot', Type: 'Episode', SeriesName: 'Die Nachbarn', SeriesId: 'c3'.repeat(16), ParentIndexNumber: 2, IndexNumber: 7, RunTimeTicks: 15_000_000_000 } }
+      : { json: { Id: FILM, Name: 'Saltmarsh Light', Type: 'Movie', RunTimeTicks: 28_320_000_000 } }),
     'POST /Sessions/Playing': () => ({ status: 204 }),
+    'POST /Sessions/Playing/Progress': () => ({ status: 204 }),
   });
   s = await env.login();
   const sess = JSON.parse((await env.kv.get(sessionKey(s.cookies.ff_sid!)))!) as { userId: string; deviceId: string };
@@ -109,5 +114,52 @@ describe('Live.kids on a portal report', () => {
     // a TV diagnostic probe's start marks its record, so the Home Assistant publisher never shows it
     expect(await playbackReport(env.ctx, 'Playing', { ...body('ps-ha-probe-001'), probe: true }, await who(owner))).toEqual({ ok: true });
     expect(await getLive(env.ctx, uid, 'ps-ha-probe-001')).toMatchObject({ probe: true });
+  });
+
+  const kidProfile = async () => {
+    const kidId = randomUUID();
+    await env.pool.query('insert into profiles(id, user_id, name, is_owner, kids, jellyfin_user_id, jellyfin_username, jellyfin_pw_enc) values ($1, $2, $3, false, true, $4, $5, $6)', [kidId, uid, 'Lea', randomUUID().replace(/-/g, ''), `mia-${kidId.slice(0, 8)}`, encrypt(keyFromBase64(ENC_KEY), 'pw')]);
+    return (await env.pool.query<ProfileRow>('select * from profiles where id = $1', [kidId])).rows[0]!;
+  };
+  /** the record a cast token's first fetch writes (cast.ts touch) before any report: no device, no type, no kids */
+  const castTouch = (ps: string, itemId = FILM) => setLive(env.ctx, {
+    userId: uid, userName: 'Admin', profileName: 'Mia', itemId, title: 'Saltmarsh Light', positionTicks: 0, isPaused: false, playSessionId: ps, updatedAt: Date.now(), source: 'portal',
+  });
+
+  it('cast / AirPlay: the first report on the cast token\'s record marks it kids before it gets a device (no leak to Home Assistant)', async () => {
+    const kid = await kidProfile();
+    const body = (ps: string, positionTicks = 0) => ({ itemId: FILM, playSessionId: ps, mediaSourceId: MS, positionTicks, isPaused: false });
+    for (const [ps, via, kind] of [['ps-ha-cast-kid-01', 'chromecast', 'Playing'], ['ps-ha-air-kid-001', 'airplay', 'Playing/Progress']] as const) {
+      await castTouch(ps);
+      expect(await getLive(env.ctx, uid, ps)).not.toHaveProperty('kids');
+      expect(await playbackReport(env.ctx, kind, body(ps, 10_000_000), { ...(await who(kid)), via })).toEqual({ ok: true });
+      const l = (await getLive(env.ctx, uid, ps))!;
+      expect(l).toMatchObject({ kids: true, deviceId: dev, via, type: 'Movie', positionTicks: 10_000_000 });
+      // the Home Assistant diff drops it while kids profiles are not reported, publishes it with the switch on
+      const d: HaDevice = { key: 'k1', userId: uid, deviceId: dev, name: 'Wohnzimmer TV', client: null };
+      expect(diffPlayback(new Map(), [l], [d], { kids: false, now: Date.now() }).states[0]).toMatchObject({ state: 'idle', attrs: { title: null } });
+      expect(diffPlayback(new Map(), [l], [d], { kids: true, now: Date.now() }).states[0]).toMatchObject({ state: 'playing', attrs: { title: 'Saltmarsh Light', via } });
+    }
+    // a later report without a profile never clears the mark
+    const ps = 'ps-ha-cast-kid-01';
+    expect(await playbackReport(env.ctx, 'Playing/Progress', body(ps, 20_000_000), { ...(await who(kid)), profile: undefined })).toEqual({ ok: true });
+    expect(await getLive(env.ctx, uid, ps)).toMatchObject({ kids: true, via: 'chromecast' });
+  });
+
+  it('a grown-up\'s cast report keeps the record unmarked; an episode carries season, episode and the hand-off', async () => {
+    const owner = (await env.pool.query<ProfileRow>('select * from profiles where id = $1', [pid])).rows[0]!;
+    await castTouch('ps-ha-cast-ep-001', EPISODE);
+    const b = { itemId: EPISODE, playSessionId: 'ps-ha-cast-ep-001', mediaSourceId: MS, positionTicks: 0, isPaused: false };
+    expect(await playbackReport(env.ctx, 'Playing', b, { ...(await who(owner)), via: 'airplay' })).toEqual({ ok: true });
+    const l = (await getLive(env.ctx, uid, 'ps-ha-cast-ep-001'))!;
+    expect(l).toMatchObject({ type: 'Episode', seriesName: 'Die Nachbarn', season: 2, episode: 7, via: 'airplay', deviceId: dev });
+    expect(l).not.toHaveProperty('kids');
+    // a fresh record of a direct play: the numbers, no hand-off
+    expect(await playbackReport(env.ctx, 'Playing', { ...b, playSessionId: 'ps-ha-direct-ep01' }, await who(owner))).toEqual({ ok: true });
+    const direct = (await getLive(env.ctx, uid, 'ps-ha-direct-ep01'))!;
+    expect(direct).toMatchObject({ season: 2, episode: 7 });
+    expect(direct).not.toHaveProperty('via');
+    // a film has no numbers
+    expect(await getLive(env.ctx, uid, 'ps-ha-adult-001')).not.toHaveProperty('season');
   });
 });

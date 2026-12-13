@@ -18,6 +18,11 @@ export interface Live {
   seriesName?: string;
   /** episodes: their series (device hand-off, handoff.ts) */
   seriesId?: string;
+  /** episodes: season and episode number (the media server's parent index and index number; Home Assistant attributes) */
+  season?: number;
+  episode?: number;
+  /** the play runs on a cast target: the sender's hand-off marker or the cast token's (Home Assistant attribute `via`) */
+  via?: 'chromecast' | 'airplay';
   type?: string;
   positionTicks: number;
   runtimeTicks?: number;

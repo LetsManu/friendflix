@@ -472,7 +472,14 @@ async function collect(ctx: Ctx, r: RecRow, e: RecorderView): Promise<void> {
   invalidateRecordingUses();
   const ch = r.channel_id ? { channelId: r.channel_id } : {};
   await event(ctx, { level: state === 'done' ? 'info' : state === 'partial' ? 'warn' : 'error', code: state === 'done' ? 'rec_done' : state === 'partial' ? 'rec_partial' : 'rec_failed', ...ch, recordingId: r.id, ...(error ? { reason: error } : {}), ...(gaps.length ? { n: gaps.length } : {}) });
-  if (state === 'done' || state === 'partial') bus.emitT('ha.event', { type: 'recording_finished', title: row.title, ...(row.channel_name ? { channel: row.channel_name } : {}) });
+  if (state === 'done' || state === 'partial') {
+    // a kids profile's recording carries `kids`: the Home Assistant publisher withholds it unless kids profiles are reported (HA_KIDS);
+    // a failed lookup counts as kids (the safe side)
+    const kids = row.profile_id
+      ? await ctx.db.query<{ kids: boolean }>('select kids from profiles where id = $1', [row.profile_id]).then((q) => q.rows[0]?.kids === true, () => true)
+      : false;
+    bus.emitT('ha.event', { type: 'recording_finished', title: row.title, ...(row.channel_name ? { channel: row.channel_name } : {}), ...(kids ? { kids: true } : {}) });
+  }
   if (state !== 'done') await noticeFailed(ctx, row, state, error, gaps.length);
   if (error === 'storage_full') await noticeStorageFull(ctx, row);
   // one mail per recording (type `recording`): a partial one already mailed its notice above, so a series episode mails only when it

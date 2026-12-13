@@ -130,6 +130,16 @@ describe('seerr integration', () => {
     await call('POST', '/api/notifications/read');
     expect((await call('GET', '/api/notifications')).json().notifications.filter((x: any) => x.kind === 'available')[0].read).toBe(true);
   });
+  it('an available webhook that names no title sends the Home Assistant event with the fallback title, never an empty one', async () => {
+    const ha: BusEvents['ha.event'][0][] = [];
+    const onHa = (e: BusEvents['ha.event'][0]) => { ha.push(e); };
+    bus.onT('ha.event', onHa);
+    try {
+      const payload = { notification_type: 'MEDIA_AVAILABLE', media: { media_type: 'tv', tmdbId: '900077' }, request: { request_id: '977' } };
+      expect((await env.app.inject({ method: 'POST', url: '/internal/webhook/requests', headers: { 'x-webhook-secret': cfg.WEBHOOK_SECRET }, payload })).statusCode).toBe(200);
+    } finally { bus.off('ha.event', onHa as (...a: unknown[]) => void); }
+    expect(ha).toEqual([{ type: 'request_available', title: 'Titel', mediaType: 'tv' }]);
+  });
   // Mail stage B, Task 3: the requester's own "available" notice is also a mail (type `available`); the broadcast is not.
   it('available webhook mails the requester once', async () => {
     const requester = (await env.pool.query<{ id: string }>("select id from users where authentik_sub = 'sub-admin'")).rows[0]!.id;

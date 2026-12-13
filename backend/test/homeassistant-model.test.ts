@@ -252,9 +252,26 @@ describe('diffPlayback', () => {
     expect(r.events[0]!.attrs).toMatchObject({ type: 'live', title: 'Das Erste HD', channel: 'Das Erste HD', series: null, runtime_s: null, position_s: null });
   });
 
-  it('episodes carry their series; season and episode stay null (the live record has no numbers)', () => {
-    const r = run()([live({ type: 'Episode', title: 'Pilot', seriesName: 'Die Nachbarn' })], T0);
-    expect(r.events[0]!.attrs).toMatchObject({ type: 'episode', title: 'Pilot', series: 'Die Nachbarn', season: null, episode: null });
+  it('episodes carry their series, season and episode number; unknown numbers stay null', () => {
+    const r = run()([live({ type: 'Episode', title: 'Pilot', seriesName: 'Die Nachbarn', season: 2, episode: 7 })], T0);
+    expect(r.events[0]!.attrs).toMatchObject({ type: 'episode', title: 'Pilot', series: 'Die Nachbarn', season: 2, episode: 7, via: null });
+    const none = run()([live({ type: 'Episode', title: 'Pilot', seriesName: 'Die Nachbarn' })], T0);
+    expect(none.events[0]!.attrs).toMatchObject({ type: 'episode', season: null, episode: null });
+    // season 0 (specials) is a real season; numbers on anything but an episode never show
+    expect(run()([live({ type: 'Episode', season: 0, episode: 1 })], T0).events[0]!.attrs).toMatchObject({ season: 0, episode: 1 });
+    expect(run()([live({ type: 'Movie', season: 2, episode: 7 })], T0).events[0]!.attrs).toMatchObject({ type: 'movie', season: null, episode: null });
+  });
+
+  it('via: the cast hand-off of the session, null for a play on the device itself', () => {
+    expect(run()([live({ via: 'chromecast' })], T0).events[0]!.attrs.via).toBe('chromecast');
+    expect(run()([live({ via: 'airplay' })], T0).events[0]!.attrs.via).toBe('airplay');
+    expect(run()([live()], T0).events[0]!.attrs.via).toBeNull();
+    // a hand-off that starts mid-session republishes the attributes at once (not a position-only change)
+    const d = run();
+    d([live()], T0);
+    const r = d([live({ via: 'airplay', updatedAt: T0 + 2000 })], T0 + 2000);
+    expect(r.states.map((s) => s.attrs.via)).toEqual(['airplay']);
+    expect(r.events).toEqual([]);
   });
 
   it('ignores lives without a device, of the media server, or of devices not opted in', () => {

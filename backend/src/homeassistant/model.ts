@@ -119,7 +119,9 @@ const idleAttrs = (d: Pick<HaDevice, 'name' | 'key'>): PlaybackAttrs => ({
   started_at: null, via: null, device: d.name, device_key: d.key,
 });
 
-/** season/episode numbers and the cast hand-off are not on the Live record: they stay null */
+const num = (n: unknown): number | null => (typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : null);
+
+/** season and episode only for an episode; `via` is the cast hand-off ('chromecast' | 'airplay'), null for a play on the device itself */
 function attrsOf(l: Live, d: HaDevice, startedAt: number): PlaybackAttrs {
   const type = mediaType(l);
   const live = type === 'live';
@@ -128,14 +130,14 @@ function attrsOf(l: Live, d: HaDevice, startedAt: number): PlaybackAttrs {
     type,
     title: l.title || null,
     series: type === 'episode' ? l.seriesName || null : null,
-    season: null,
-    episode: null,
+    season: type === 'episode' ? num(l.season) : null,
+    episode: type === 'episode' ? num(l.episode) : null,
     channel: live ? l.title || null : null,
     profile: l.profileName || null,
     runtime_s: live || !secs(l.runtimeTicks) ? null : secs(l.runtimeTicks),
     position_s: live ? null : secs(l.positionTicks),
     started_at: new Date(startedAt).toISOString(),
-    via: null,
+    via: l.via === 'chromecast' || l.via === 'airplay' ? l.via : null,
     device: d.name,
     device_key: d.key,
   };

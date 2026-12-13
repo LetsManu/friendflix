@@ -335,7 +335,7 @@ async function castPart(ctx: Ctx, hash: string, rec: CastRecord): Promise<{ item
  * `create`: write the live record when there is none. Only resolveCast's checked path does (the account's limit was checked in the
  * stream queue, review round 2 A); the sliding refresh only keeps an existing record alive and never brings one back.
  */
-async function touch(ctx: Ctx, hash: string, rec: CastRecord, userName: string, profileName: string, overlap = false, create = false) {
+async function touch(ctx: Ctx, hash: string, rec: CastRecord, userName: string, prof: Pick<ProfileRow, 'name' | 'kids'>, overlap = false, create = false) {
   const now = Date.now();
   const ttl = castKeyTtl(rec.exp, now);
   if (ttl <= 0) return;
@@ -357,9 +357,12 @@ async function touch(ctx: Ctx, hash: string, rec: CastRecord, userName: string, 
   // no record: only the checked path brings one back; its stop was reported just now (title switch / end): the receiver only drains
   // buffered segments until the revoke, no ghost stream
   if (!cur && (!create || (await draining(ctx, rec.userId, part.playSessionId)))) return;
+  // the token's profile decides the kids flag from the first write on (the Home Assistant publisher withholds a kids profile's plays);
+  // a record already marked kids stays so
+  const kids = prof.kids || cur?.kids ? { kids: true } : {};
   await setLive(ctx, cur
-    ? { ...cur, updatedAt: now }
-    : { userId: rec.userId, userName, profileName, itemId: part.itemId, title: part.title, positionTicks: 0, isPaused: false, playSessionId: part.playSessionId, updatedAt: now, source: 'portal' });
+    ? { ...cur, ...kids, updatedAt: now }
+    : { userId: rec.userId, userName, profileName: prof.name, ...kids, itemId: part.itemId, title: part.title, positionTicks: 0, isPaused: false, playSessionId: part.playSessionId, updatedAt: now, source: 'portal', via: rec.via ?? 'chromecast' });
 }
 
 /**
@@ -574,7 +577,7 @@ export async function resolveCast(ctx: Ctx, ct: string, client: string): Promise
         const part = await castPart(ctx, hash, rec);
         if (await getLive(ctx, rec.userId, part.playSessionId)) return true;
         if (!checked && !(await fits(part.playSessionId))) return false;
-        await touch(ctx, hash, rec, owner.user.name, owner.prof.name, false, true); // writes nothing while draining
+        await touch(ctx, hash, rec, owner.user.name, owner.prof, false, true); // writes nothing while draining
         return true;
       };
       if ((rec.kind ?? 'media') !== 'media') ok = await pinned(ctx, hash, client, rec.exp, slots, rec.via === 'airplay');
@@ -610,7 +613,7 @@ export async function resolveCast(ctx: Ctx, ct: string, client: string): Promise
             : {}),
         },
       };
-      if (Date.now() - (rec.seen ?? rec.createdAt) > CAST_TOUCH_MS) await touch(ctx, hash, rec, user.name, prof.name, overlap);
+      if (Date.now() - (rec.seen ?? rec.createdAt) > CAST_TOUCH_MS) await touch(ctx, hash, rec, user.name, prof, overlap);
     }
   }
   memo.set(mk, { exp: Date.now() + (v ? 5_000 : 2_000), v });

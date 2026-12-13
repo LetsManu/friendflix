@@ -274,7 +274,10 @@ if (cfg.BACKGROUND_JOBS === 'true') {
   timers.push(recoStart);
   const ha = createPublisher(ctx, { log: app.log });
   haPublisher = ha;
-  offHa = settings.onChange(['HA_ENABLED', 'HA_MQTT_HOST', 'HA_MQTT_PORT', 'HA_MQTT_TLS', 'HA_MQTT_USER', 'HA_MQTT_PASSWORD', 'HA_DISCOVERY_PREFIX', 'HA_KIDS'], () => ha.apply());
+  offHa = settings.onChange(['HA_ENABLED', 'HA_MQTT_HOST', 'HA_MQTT_PORT', 'HA_MQTT_TLS', 'HA_MQTT_USER', 'HA_MQTT_PASSWORD', 'HA_DISCOVERY_PREFIX', 'HA_KIDS'], () => {
+    // fire and forget: an admin's settings save never waits for the broker (apply runs in the publisher's serial chain and never throws)
+    ha.apply().catch(() => app.log.warn({ code: 'unexpected' }, 'Home Assistant apply failed'));
+  });
   void ha.start();
 }
 for (const sig of ['SIGTERM', 'SIGINT'] as const) {

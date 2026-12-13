@@ -198,4 +198,24 @@ describe('publisher server sensors and events', () => {
     bus.emitT('ha.event', { type: 'request_available', title: 'Nach dem Stopp' });
     expect(on('friendflix/server/event')).toHaveLength(2);
   });
+
+  it('a kids profile\'s finished recording publishes only while kids profiles are reported', async () => {
+    const p = createPublisher(ctx, { connect, now: () => clock });
+    await p.start();
+    client.emit('connect');
+    await step(2000);
+    try {
+      bus.emitT('ha.event', { type: 'recording_finished', title: 'Die Sendung mit dem Biber', channel: 'Kinderkanal', kids: true });
+      expect(on('friendflix/server/event')).toEqual([]);
+      conf.HA_KIDS = 'true';
+      bus.emitT('ha.event', { type: 'recording_finished', title: 'Die Sendung mit dem Biber', channel: 'Kinderkanal', kids: true });
+      const ev = on('friendflix/server/event');
+      expect(ev).toHaveLength(1);
+      // no kids marker in the payload, the same shape as any other recording
+      expect(JSON.parse(ev[0]!.payload)).toEqual({ event_type: 'recording_finished', title: 'Die Sendung mit dem Biber', channel: 'Kinderkanal' });
+    } finally {
+      conf.HA_KIDS = baseCfg.HA_KIDS;
+      await p.stop();
+    }
+  });
 });

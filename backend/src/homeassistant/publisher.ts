@@ -403,6 +403,7 @@ export function createPublisher(ctx: Ctx, deps: { connect?: ConnectFn; now?: () 
   };
 
   const onHaEvent = (e: BusEvents['ha.event'][0]) => {
+    if (e.kids && ctx.cfg.HA_KIDS !== 'true') return; // a kids profile's recording, like its playback, only with Kinderprofile melden
     api.serverEvent(e.type, { title: e.title, ...(e.mediaType ? { type: e.mediaType } : {}), ...(e.channel ? { channel: e.channel } : {}) });
   };
 

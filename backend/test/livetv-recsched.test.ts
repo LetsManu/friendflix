@@ -673,6 +673,28 @@ describe('the tick', () => {
     expect(await notices('livetv.rec.failed')).toEqual([]);
   });
 
+  it('a kids profile\'s finished recording marks its Home Assistant event kids (published only with HA_KIDS)', async () => {
+    const kid = randomUUID();
+    await env.pool.query("insert into profiles(id, user_id, name, is_owner, kids, jellyfin_user_id, jellyfin_username, jellyfin_pw_enc) values ($1, $2, 'Mia', false, true, $3, 'mia', 'x')", [kid, ANNA, 'e'.repeat(32)]);
+    try {
+      const a = await recording({ profile_id: kid, state: 'recording', mode: 'passthrough', start_at: new Date(Date.now() - 2 * HOUR), end_at: new Date(Date.now() - HOUR), title: 'Die Sendung mit dem Biber' });
+      const b = await recording({ state: 'recording', mode: 'passthrough', start_at: new Date(Date.now() - 2 * HOUR), end_at: new Date(Date.now() - HOUR), title: 'Sternstunde Physik' });
+      streams.set(nordlicht, view(nordlicht));
+      recorders.set(a, rec(a, nordlicht, { bytes: 10 }));
+      recorders.set(b, rec(b, nordlicht, { bytes: 10 }));
+      await tick();
+      await tick();
+      expect([(await getRecording(env.ctx, a))!.state, (await getRecording(env.ctx, b))!.state]).toEqual(['done', 'done']);
+      const byTitle = Object.fromEntries(haEvents.map((e) => [e.title, e]));
+      expect(byTitle['Die Sendung mit dem Biber']).toMatchObject({ type: 'recording_finished', kids: true });
+      expect(byTitle['Sternstunde Physik']).toMatchObject({ type: 'recording_finished' });
+      expect(byTitle['Sternstunde Physik']).not.toHaveProperty('kids');
+    } finally {
+      await env.pool.query('delete from livetv_recordings where profile_id = $1', [kid]);
+      await env.pool.query('delete from profiles where id = $1', [kid]);
+    }
+  });
+
   it('due stops: a recorder running past its end is stopped', async () => {
     const id = await recording({ state: 'recording', mode: 'passthrough', start_at: new Date(Date.now() - 2 * HOUR), end_at: new Date(Date.now() - HOUR), pad_after_s: 60 });
     streams.set(nordlicht, view(nordlicht));
