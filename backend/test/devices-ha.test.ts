@@ -8,7 +8,8 @@ import { playbackReport } from '../src/routes/media.js';
 import type { ProfileRow } from '../src/types.js';
 import { getUserById } from '../src/users.js';
 import { sessionKey } from '../src/session.js';
-import { makeEnv, type TestEnv } from './helpers.js';
+import { encrypt, keyFromBase64 } from '../src/crypto.js';
+import { ENC_KEY, makeEnv, type TestEnv } from './helpers.js';
 
 // Home Assistant: the per-device opt-in and the kids flag on live records
 const FILM = 'f1'.repeat(16);
@@ -30,6 +31,7 @@ beforeAll(async () => {
   const sess = JSON.parse((await env.kv.get(sessionKey(s.cookies.ff_sid!)))!) as { userId: string; deviceId: string };
   uid = sess.userId;
   dev = sess.deviceId;
+  await env.pool.query('update users set jellyfin_pw_enc = $2 where id = $1', [uid, encrypt(keyFromBase64(ENC_KEY), 'pw')]); // the report calls the media server as this user
   pid = (await env.pool.query<{ id: string }>('select id from profiles where user_id = $1 and is_owner', [uid])).rows[0]!.id;
 });
 afterAll(() => env.close());
@@ -61,8 +63,8 @@ describe('PUT /api/devices/:id/ha', () => {
     enable(true);
     const other = randomUUID();
     await env.pool.query(
-      "insert into users(id, authentik_sub, email, name, role, jellyfin_user_id, jellyfin_username) values ($1, 'anna-sub', 'anna@friend.example.com', 'Anna Beispiel', 'family', $2, 'anna')",
-      [other, '1'.repeat(32)]);
+      "insert into users(id, authentik_sub, email, name, role, jellyfin_user_id, jellyfin_username, jellyfin_pw_enc) values ($1, 'anna-sub', 'anna@friend.example.com', 'Anna Beispiel', 'family', $2, 'anna', $3)",
+      [other, '1'.repeat(32), encrypt(keyFromBase64(ENC_KEY), 'pw')]);
     await env.pool.query("insert into devices(user_id, device_id, label, approved) values ($1, 'dev-anna-wohnzimmer', 'Wohnzimmer TV', true)", [other]);
     const r = await ha(true, 'dev-anna-wohnzimmer');
     expect(r.statusCode).toBe(404);
@@ -94,7 +96,7 @@ describe('Live.kids on a portal report', () => {
   it('a kids profile writes kids: true, a grown-up none', async () => {
     const owner = (await env.pool.query<ProfileRow>('select * from profiles where id = $1', [pid])).rows[0]!;
     const kidId = randomUUID();
-    await env.pool.query('insert into profiles(id, user_id, name, is_owner, kids, jellyfin_user_id) values ($1, $2, $3, false, true, $4)', [kidId, uid, 'Mia', 'e'.repeat(32)]);
+    await env.pool.query('insert into profiles(id, user_id, name, is_owner, kids, jellyfin_user_id, jellyfin_username, jellyfin_pw_enc) values ($1, $2, $3, false, true, $4, $5, $6)', [kidId, uid, 'Mia', 'e'.repeat(32), 'mia', encrypt(keyFromBase64(ENC_KEY), 'pw')]);
     const kid = (await env.pool.query<ProfileRow>('select * from profiles where id = $1', [kidId])).rows[0]!;
     const body = (ps: string) => ({ itemId: FILM, playSessionId: ps, mediaSourceId: MS, positionTicks: 0, isPaused: false });
     expect(await playbackReport(env.ctx, 'Playing', body('ps-ha-kid-0001'), await who(kid))).toEqual({ ok: true });

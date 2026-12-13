@@ -391,6 +391,8 @@ describe('live tokens', () => {
   it('a view on a kids profile writes kids: true', async () => {
     const kid = randomUUID();
     await env.pool.query("insert into profiles(id, user_id, name, is_owner, kids, jellyfin_user_id) values ($1, $2, 'Mia', false, true, $3)", [kid, ANNA, 'e'.repeat(32)]);
+    await env.pool.query('update livetv_groups set kid_friendly = true where id = $1', [news]); // a kids profile sees kid-friendly groups only
+    invalidateLivetvRights();
     const { token, hash } = await mint({ profileId: kid });
     expect(await status(token)).toBe(200);
     expect(await getLive(env.ctx, ANNA, `ltv-${hash.slice(0, 24)}`)).toMatchObject({ kids: true, profileName: 'Mia' });
