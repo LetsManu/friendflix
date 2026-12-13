@@ -7,7 +7,7 @@ const settings: Translation<typeof de> = {
   intro: 'Configure FriendFlix here instead of editing the .env file. Values from the environment take precedence and can only be moved in here.',
   loadFailed: 'Could not load the settings.',
   groups: {
-    general: 'General', signin: 'Sign-in', media: 'Media server', requests: 'Requests', notifications: 'Notifications', push: 'Push notifications', mail: 'E-mail',
+    general: 'General', signin: 'Sign-in', media: 'Media server', requests: 'Requests', notifications: 'Notifications', push: 'Push notifications', mail: 'E-mail', homeassistant: 'Home Assistant',
     sources: 'Data sources', downloads: 'Downloads', playback: 'Playback', livetv: 'Live TV', recommendations: 'Recommendations', updates: 'Updates', health: 'System health', sessions: 'Sessions', server: 'Server',
   },
   /** a group's note under its title (Admin → Settings) */
@@ -70,7 +70,7 @@ const settings: Translation<typeof de> = {
     no_user: 'A password without a user name is not sent. Enter the user name or delete the password.',
   },
   /** a probe text of one group that replaces the shared one (`probe.<code>`): the mail login is no key or token */
-  probeGroup: { mail: { unauthorized: 'The mail server refused the sign-in – check user name and password (with many providers, an app password of its own).' } },
+  probeGroup: { mail: { unauthorized: 'The mail server refused the sign-in – check user name and password (with many providers, an app password of its own).' }, homeassistant: { unauthorized: 'The MQTT broker refused the sign-in – check user name and password.' } },
   errors: {
     invalid: 'Invalid value.',
     invalid_url: 'Please enter an address starting with http:// or https://, without user name and password.',
@@ -154,6 +154,14 @@ const settings: Translation<typeof de> = {
     MAIL_SMTP_USER: { label: 'User name' },
     MAIL_SMTP_PASSWORD: { label: 'Password', help: 'With many providers, an app password of its own.' },
     MAIL_FROM: { label: 'Sender address', help: '{app} sends from this address. The name from Branding goes in front of it.' },
+    HA_ENABLED: { label: 'Connect Home Assistant', help: '{app} reports playback and server values to Home Assistant over MQTT, read-only.' },
+    HA_MQTT_HOST: { label: 'Broker address', help: 'Host name or IP address of the MQTT broker, without scheme and port, e.g. mqtt.example.com.' },
+    HA_MQTT_PORT: { label: 'Port', help: 'Empty: 1883, with TLS 8883.' },
+    HA_MQTT_TLS: { label: 'TLS', help: 'Encrypted connection to the broker.' },
+    HA_MQTT_USER: { label: 'User' },
+    HA_MQTT_PASSWORD: { label: 'Password' },
+    HA_DISCOVERY_PREFIX: { label: 'Discovery prefix', help: 'Change only if you changed it in Home Assistant too. Default: homeassistant.' },
+    HA_KIDS: { label: 'Report kids profiles', help: 'Playback of kids profiles then shows up in Home Assistant with its title.' },
     TMDB_API_KEY: { label: 'TMDB API key', help: 'Optional: cast, images and details from TMDB on the detail pages.' },
     OMDB_API_KEY: { label: 'OMDb API key', help: 'Optional: ratings from OMDb on the detail pages.' },
     DOWNLOADS_ENABLED: { label: 'Allow downloads', help: 'Download titles to watch offline (depending on the role).' },

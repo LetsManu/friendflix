@@ -5,6 +5,7 @@ import type { Config } from '../config.js';
 import type { Ctx } from '../ctx.js';
 import { akBase } from '../invites.js';
 import { probeMail } from '../mail/transport.js';
+import { haConn, probeHomeAssistant } from '../homeassistant/connect.js';
 import { mediaSettings } from '../media/index.js';
 import { MEDIA_SETUP } from '../media/setup.js';
 import { SeerrClient, SeerrError } from '../seerr/client.js';
@@ -45,6 +46,8 @@ export function probeConfigured(id: ProbeId, cfg: Config): boolean {
     case 'github': return any('GITHUB_TOKEN');
     // configured is host and sender (mailConfigured): a half-filled group saves unprobed, and emptying the sender turns mail off
     case 'mail': return Boolean(c.MAIL_SMTP_HOST && c.MAIL_FROM);
+    // enabled and a broker host: a disabled integration saves unprobed
+    case 'homeassistant': return haConn(cfg) !== null;
   }
 }
 
@@ -215,6 +218,8 @@ export async function runProbe(ctx: Ctx, id: ProbeId, cfg: Config, opts: { timeo
       // connect, TLS and login only, never a send; each nodemailer timeout is at most the runner's deadline, but EHLO and login may
       // run on in the background after the runner answered `timeout` (probeMail closes the transport when they end)
       case 'mail': return probeMail(cfg, { timeoutMs: opts.timeoutMs ?? PROBE_TIMEOUT_MS });
+      // connect and publish the availability topic; the client has its own 5 s deadline
+      case 'homeassistant': return probeHomeAssistant(cfg);
     }
   });
 }

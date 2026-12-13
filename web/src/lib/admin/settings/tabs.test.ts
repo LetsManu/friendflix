@@ -7,7 +7,7 @@ import { SETTINGS_TABS, TAB_GROUPS, dirtyTabs, tabHref, tabOf, tabOfGroup, tabOf
 
 /** every registry group (backend/src/settings/registry.ts SettingGroup) */
 const GROUPS: SettingGroup[] = ['general', 'signin', 'media', 'requests', 'notifications', 'push', 'mail', 'sources', 'downloads', 'playback', 'livetv',
-  'recommendations', 'updates', 'health', 'sessions'];
+  'recommendations', 'updates', 'health', 'sessions', 'homeassistant'];
 const row = (key: string): SettingView => ({ key, kind: 'string', source: 'default', value: null, set: false, apply: 'live', restartPending: false, invalid: false, envNames: [key], updatedAt: null });
 const view = (spec: Record<string, string[]>): SettingsGroupView[] => Object.entries(spec).map(([id, keys]) => ({ id: id as SettingsGroupView['id'], items: keys.map(row) }));
 const GROUP_VIEW = view({
@@ -31,7 +31,7 @@ describe('settings tabs', () => {
 
   it('mail is on the notifications tab', () => {
     expect(tabOfGroup('mail')).toBe('notifications');
-    expect(TAB_GROUPS.notifications).toEqual(['notifications', 'push', 'mail']);
+    expect(TAB_GROUPS.notifications).toEqual(['notifications', 'push', 'mail', 'homeassistant']);
   });
 
   it("tabOf('nope') → general; a known tab is kept", () => {

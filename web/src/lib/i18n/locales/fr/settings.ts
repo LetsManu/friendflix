@@ -7,7 +7,7 @@ const settings: Translation<typeof de> = {
   intro: 'Configure FriendFlix ici au lieu de modifier le fichier .env. Les valeurs de l’environnement sont prioritaires et ne peuvent qu’être reprises ici.',
   loadFailed: 'Impossible de charger les paramètres.',
   groups: {
-    general: 'Général', signin: 'Connexion', media: 'Serveur multimédia', requests: 'Demandes', notifications: 'Notifications', push: 'Notifications push', mail: 'E-mail',
+    general: 'Général', signin: 'Connexion', media: 'Serveur multimédia', requests: 'Demandes', notifications: 'Notifications', push: 'Notifications push', mail: 'E-mail', homeassistant: 'Home Assistant',
     sources: 'Sources de données', downloads: 'Téléchargements', playback: 'Lecture', livetv: 'TV en direct', recommendations: 'Recommandations', updates: 'Mises à jour', health: 'État du système', sessions: 'Sessions', server: 'Serveur',
   },
   /** a group's note under its title (Admin → Settings) */
@@ -74,7 +74,7 @@ const settings: Translation<typeof de> = {
     no_user: 'Un mot de passe sans nom d’utilisateur n’est pas envoyé. Saisis le nom d’utilisateur ou supprime le mot de passe.',
   },
   /** a probe text of one group that replaces the shared one (`probe.<code>`): the mail login is no key or token */
-  probeGroup: { mail: { unauthorized: 'Le serveur de mail a refusé la connexion – vérifie le nom d’utilisateur et le mot de passe (chez beaucoup de fournisseurs, un mot de passe d’application dédié).' } },
+  probeGroup: { mail: { unauthorized: 'Le serveur de mail a refusé la connexion – vérifie le nom d’utilisateur et le mot de passe (chez beaucoup de fournisseurs, un mot de passe d’application dédié).' }, homeassistant: { unauthorized: 'Le broker MQTT a refusé la connexion – vérifie l’identifiant et le mot de passe.' } },
   errors: {
     invalid: 'Valeur invalide.',
     invalid_url: 'Saisis une adresse commençant par http:// ou https://, sans nom d’utilisateur ni mot de passe.',
@@ -158,6 +158,14 @@ const settings: Translation<typeof de> = {
     MAIL_SMTP_USER: { label: 'Nom d’utilisateur' },
     MAIL_SMTP_PASSWORD: { label: 'Mot de passe', help: 'Chez beaucoup de fournisseurs, un mot de passe d’application dédié.' },
     MAIL_FROM: { label: 'Adresse d’expéditeur', help: '{app} envoie depuis cette adresse. Le nom de Branding figure devant.' },
+    HA_ENABLED: { label: 'Connecter Home Assistant', help: '{app} transmet la lecture et des valeurs du serveur à Home Assistant via MQTT, en lecture seule.' },
+    HA_MQTT_HOST: { label: 'Adresse du broker', help: 'Nom d’hôte ou adresse IP du broker MQTT, sans schéma ni port, p. ex. mqtt.example.com.' },
+    HA_MQTT_PORT: { label: 'Port', help: 'Vide : 1883, avec TLS 8883.' },
+    HA_MQTT_TLS: { label: 'TLS', help: 'Connexion chiffrée au broker.' },
+    HA_MQTT_USER: { label: 'Utilisateur' },
+    HA_MQTT_PASSWORD: { label: 'Mot de passe' },
+    HA_DISCOVERY_PREFIX: { label: 'Préfixe de découverte', help: 'À modifier seulement si tu l’as aussi modifié dans Home Assistant. Par défaut : homeassistant.' },
+    HA_KIDS: { label: 'Signaler les profils enfants', help: 'La lecture des profils enfants apparaît alors dans Home Assistant avec son titre.' },
     TMDB_API_KEY: { label: 'Clé API TMDB', help: 'Facultatif : distribution, images et infos de TMDB sur les pages de détail.' },
     OMDB_API_KEY: { label: 'Clé API OMDb', help: 'Facultatif : notes d’OMDb sur les pages de détail.' },
     DOWNLOADS_ENABLED: { label: 'Autoriser les téléchargements', help: 'Télécharger des titres pour les regarder hors ligne (selon le rôle).' },

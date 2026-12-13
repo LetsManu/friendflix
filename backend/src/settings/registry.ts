@@ -13,8 +13,8 @@ export { publicUrlSchema };
  */
 export type SettingKind = 'string' | 'url' | 'secret' | 'int' | 'number' | 'bool' | 'enum' | 'cidrList' | 'json';
 export type SettingGroup = 'general' | 'signin' | 'media' | 'requests' | 'notifications' | 'push' | 'mail' | 'sources'
-  | 'downloads' | 'playback' | 'livetv' | 'recommendations' | 'updates' | 'health' | 'sessions';
-export type ProbeId = 'publicUrl' | 'media' | 'oidc' | 'authentik' | 'requests' | 'tmdb' | 'omdb' | 'portainer' | 'github' | 'mail';
+  | 'downloads' | 'playback' | 'livetv' | 'recommendations' | 'updates' | 'health' | 'sessions' | 'homeassistant';
+export type ProbeId = 'publicUrl' | 'media' | 'oidc' | 'authentik' | 'requests' | 'tmdb' | 'omdb' | 'portainer' | 'github' | 'mail' | 'homeassistant';
 
 export interface SettingDef {
   /** the env name, e.g. 'JELLYFIN_URL' */
@@ -88,6 +88,7 @@ const oidc = { group: 'signin', probe: 'oidc', runRequired: true } as const;
 const authentik = { group: 'signin', probe: 'authentik' } as const;
 const portainer = { group: 'updates', probe: 'portainer' } as const;
 const mail = { group: 'mail', probe: 'mail' } as const;
+const ha = { group: 'homeassistant', probe: 'homeassistant' } as const;
 
 export const SETTINGS: readonly SettingDef[] = [
   // general
@@ -125,6 +126,15 @@ export const SETTINGS: readonly SettingDef[] = [
   setting('MAIL_SMTP_USER', { kind: 'string', ...mail }),
   setting('MAIL_SMTP_PASSWORD', { kind: 'secret', ...mail }), // a password: no last4 hint
   setting('MAIL_FROM', { kind: 'string', ...mail }),
+  // Home Assistant (MQTT): the publisher reads the live config on each tick
+  setting('HA_ENABLED', { kind: 'bool', ...ha }),
+  setting('HA_MQTT_HOST', { kind: 'string', ...ha }),
+  setting('HA_MQTT_PORT', { kind: 'int', ...ha }),
+  setting('HA_MQTT_TLS', { kind: 'bool', ...ha }),
+  setting('HA_MQTT_USER', { kind: 'string', ...ha }),
+  setting('HA_MQTT_PASSWORD', { kind: 'secret', ...ha }), // a password: no last4 hint
+  setting('HA_DISCOVERY_PREFIX', { kind: 'string', ...ha }),
+  setting('HA_KIDS', { kind: 'bool', ...ha }),
   // data sources
   setting('TMDB_API_KEY', { kind: 'secret', group: 'sources', hint: 'last4', probe: 'tmdb' }),
   setting('OMDB_API_KEY', { kind: 'secret', group: 'sources', hint: 'last4', probe: 'omdb' }),

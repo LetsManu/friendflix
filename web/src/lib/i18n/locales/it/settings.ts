@@ -7,7 +7,7 @@ const settings: Translation<typeof de> = {
   intro: 'Configura FriendFlix qui invece di modificare il file .env. I valori dell’ambiente hanno la precedenza e qui si possono solo spostare.',
   loadFailed: 'Impossibile caricare le impostazioni.',
   groups: {
-    general: 'Generale', signin: 'Accesso', media: 'Media server', requests: 'Richieste', notifications: 'Notifiche', push: 'Notifiche push', mail: 'E-mail',
+    general: 'Generale', signin: 'Accesso', media: 'Media server', requests: 'Richieste', notifications: 'Notifiche', push: 'Notifiche push', mail: 'E-mail', homeassistant: 'Home Assistant',
     sources: 'Fonti di dati', downloads: 'Download', playback: 'Riproduzione', livetv: 'TV in diretta', recommendations: 'Consigli', updates: 'Aggiornamenti', health: 'Stato del sistema', sessions: 'Sessioni', server: 'Server',
   },
   /** a group's note under its title (Admin → Settings) */
@@ -74,7 +74,7 @@ const settings: Translation<typeof de> = {
     no_user: 'Una password senza nome utente non viene inviata. Inserisci il nome utente o cancella la password.',
   },
   /** a probe text of one group that replaces the shared one (`probe.<code>`): the mail login is no key or token */
-  probeGroup: { mail: { unauthorized: 'Il server di posta ha rifiutato l’accesso: controlla nome utente e password (con molti provider, una password per le app dedicata).' } },
+  probeGroup: { mail: { unauthorized: 'Il server di posta ha rifiutato l’accesso: controlla nome utente e password (con molti provider, una password per le app dedicata).' }, homeassistant: { unauthorized: 'Il broker MQTT ha rifiutato l’accesso: controlla utente e password.' } },
   errors: {
     invalid: 'Valore non valido.',
     invalid_url: 'Inserisci un indirizzo che inizi con http:// o https://, senza nome utente e password.',
@@ -158,6 +158,14 @@ const settings: Translation<typeof de> = {
     MAIL_SMTP_USER: { label: 'Nome utente' },
     MAIL_SMTP_PASSWORD: { label: 'Password', help: 'Con molti provider, una password per le app dedicata.' },
     MAIL_FROM: { label: 'Indirizzo del mittente', help: '{app} invia da questo indirizzo. Davanti compare il nome da Branding.' },
+    HA_ENABLED: { label: 'Collega Home Assistant', help: '{app} invia la riproduzione e valori del server a Home Assistant via MQTT, in sola lettura.' },
+    HA_MQTT_HOST: { label: 'Indirizzo del broker', help: 'Nome host o indirizzo IP del broker MQTT, senza schema e porta, ad es. mqtt.example.com.' },
+    HA_MQTT_PORT: { label: 'Porta', help: 'Vuoto: 1883, con TLS 8883.' },
+    HA_MQTT_TLS: { label: 'TLS', help: 'Connessione cifrata al broker.' },
+    HA_MQTT_USER: { label: 'Utente' },
+    HA_MQTT_PASSWORD: { label: 'Password' },
+    HA_DISCOVERY_PREFIX: { label: 'Prefisso di discovery', help: 'Cambialo solo se l’hai cambiato anche in Home Assistant. Predefinito: homeassistant.' },
+    HA_KIDS: { label: 'Segnala i profili bambini', help: 'La riproduzione dei profili bambini compare allora in Home Assistant con il suo titolo.' },
     TMDB_API_KEY: { label: 'Chiave API di TMDB', help: 'Facoltativo: cast, immagini e informazioni da TMDB nelle pagine di dettaglio.' },
     OMDB_API_KEY: { label: 'Chiave API di OMDb', help: 'Facoltativo: valutazioni da OMDb nelle pagine di dettaglio.' },
     DOWNLOADS_ENABLED: { label: 'Consenti i download', help: 'Scaricare titoli da guardare offline (in base al ruolo).' },
