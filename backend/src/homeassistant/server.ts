@@ -22,7 +22,11 @@ const attempt = async <T>(fn: () => Promise<T>): Promise<T | undefined> => {
   try { return await fn(); } catch { return undefined; }
 };
 
-export async function serverParts(ctx: Ctx): Promise<ServerParts> {
+const UPDATE_EVERY_MS = 600_000;
+/** per ctx: when updateInfo was last asked (a success or a failure alike) and its last good answer */
+const updateSeen = new WeakMap<Ctx, { at: number; part?: NonNullable<ServerParts['update']> }>();
+
+export async function serverParts(ctx: Ctx, now: () => number = Date.now): Promise<ServerParts> {
   const [streams, check, update, recordings] = await Promise.all([
     attempt(async () => (await listLive(ctx)).length),
     attempt(async () => {
@@ -30,11 +34,17 @@ export async function serverParts(ctx: Ctx): Promise<ServerParts> {
       const level: ServerValues['systemcheck'] = s.worst === 'err' ? 'error' : s.worst === 'warn' ? 'warning' : 'ok';
       return { level, failing: s.issues.map((i) => i.id) };
     }),
-    // the cached path (no refresh): GitHub is not asked from here
+    // updateInfo answers from its 10-min cache and asks GitHub on a miss (a failure is not cached): asked here at most every 10 min,
+    // a failure included, so this never costs more GitHub calls than the Admin update card; in between the last good answer stands
     attempt(async () => {
+      const seen = updateSeen.get(ctx);
+      if (seen && now() - seen.at < UPDATE_EVERY_MS) return seen.part;
+      updateSeen.set(ctx, { at: now(), part: seen?.part });
       const u = await updateInfo(ctx);
       if (u.error) throw new Error('update info unavailable'); // GitHub unreachable: the last value stays
-      return { on: u.updateAvailable === true, version: u.release?.version ?? u.latest?.sha.slice(0, 7) ?? null };
+      const part = { on: u.updateAvailable === true, version: u.release?.version ?? u.latest?.sha.slice(0, 7) ?? null };
+      updateSeen.set(ctx, { at: now(), part });
+      return part;
     }),
     attempt(async () => Number((await ctx.db.query<{ n: string }>("select count(*) as n from livetv_recordings where state = 'recording'")).rows[0]?.n ?? 0)),
   ]);

@@ -375,10 +375,17 @@ export function createPublisher(ctx: Ctx, deps: { connect?: ConnectFn; now?: () 
   };
 
   /** every server value of a source that answered; a failing source keeps its last value (nothing is published for it) */
+  let serverBusy = false;
+  let runId = 0;
   const serverTick = async () => {
-    if (!running) return;
-    const p = await serverParts(ctx);
-    if (!running) return;
+    if (!running || serverBusy) return;
+    serverBusy = true;
+    try { await serverTickBody(); } catch { log.warn({ code: 'server_read' }, 'Home Assistant server values failed'); } finally { serverBusy = false; }
+  };
+  const serverTickBody = async () => {
+    const run = runId;
+    const p = await serverParts(ctx, now);
+    if (!running || run !== runId) return;
     const force = now() - serverForcedAt >= SERVER_FORCE_MS;
     const out: [string, string][] = [];
     if (p.streams !== undefined) out.push([SERVER_STREAMS, String(p.streams)]);
@@ -410,6 +417,8 @@ export function createPublisher(ctx: Ctx, deps: { connect?: ConnectFn; now?: () 
       return;
     }
     running = true;
+    runId++;
+    serverBusy = false;
     backoff = BACKOFF_MIN_MS;
     lastError = undefined;
     setStatus('connecting');
@@ -426,8 +435,8 @@ export function createPublisher(ctx: Ctx, deps: { connect?: ConnectFn; now?: () 
       void serial(async () => { tickQueued = false; await tick(); });
     }, TICK_MS);
     serverForcedAt = 0;
-    serverTimer = setInterval(() => { void serial(serverTick); }, SERVER_TICK_MS);
-    void serial(serverTick);
+    serverTimer = setInterval(() => { void serverTick(); }, SERVER_TICK_MS);
+    void serverTick(); // not in the serial chain: a slow source never holds the playback tick
     bus.onT('ha.event', onHaEvent);
     offEvents = () => { bus.off('ha.event', onHaEvent as (...a: unknown[]) => void); };
     open();

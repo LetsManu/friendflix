@@ -17,10 +17,11 @@ const h = vi.hoisted(() => ({
   update: { updateAvailable: false, release: null, latest: null } as Record<string, unknown>,
   updateCalls: [] as unknown[][],
   lives: [] as unknown[],
+  hang: false,
 }));
 vi.mock('../src/health.js', async (orig) => ({
   ...(await orig<typeof import('../src/health.js')>()),
-  getSnapshot: async () => { if (h.snapFails) throw new Error('down'); return h.snap; },
+  getSnapshot: async () => { if (h.hang) await new Promise(() => undefined); if (h.snapFails) throw new Error('down'); return h.snap; },
 }));
 vi.mock('../src/updates.js', async (orig) => ({
   ...(await orig<typeof import('../src/updates.js')>()),
@@ -37,7 +38,7 @@ let env: TestEnv;
 beforeAll(async () => { env = await makeEnv(); });
 afterAll(() => env.close());
 beforeEach(() => {
-  h.snap = snap('ok'); h.snapFails = false; h.update = { updateAvailable: false, release: null, latest: null }; h.updateCalls = []; h.lives = [];
+  h.snap = snap('ok'); h.snapFails = false; h.hang = false; h.update = { updateAvailable: false, release: null, latest: null }; h.updateCalls = []; h.lives = [];
 });
 
 describe('serverValues', () => {
@@ -56,7 +57,7 @@ describe('serverValues', () => {
 
   it('a failing source falls back to neutral values', async () => {
     h.snapFails = true;
-    expect(await serverValues(env.ctx)).toEqual({ streams: 0, systemcheck: 'ok', failing: [], update: false, version: null, recordings: 0 });
+    expect(await serverValues(Object.create(env.ctx) as Ctx)).toEqual({ streams: 0, systemcheck: 'ok', failing: [], update: false, version: null, recordings: 0 });
   });
 });
 
@@ -150,6 +151,36 @@ describe('publisher server sensors and events', () => {
     await step(120_000); // 5 min since the first publish: everything again
     expect(on('friendflix/server/update')).toHaveLength(2);
     await p.stop();
+  });
+
+  it('a failing update source is asked once per 10 min, not every tick', async () => {
+    h.update = { updateAvailable: null, release: null, latest: null, error: 'github_unreachable' };
+    const p = createPublisher(ctx, { connect, now: () => clock });
+    await p.start();
+    client.emit('connect');
+    await step(2000);
+    await step(60_000);
+    await step(60_000);
+    expect(h.updateCalls).toHaveLength(1);
+    expect(on('friendflix/server/update')).toEqual([]);
+    await step(600_000);
+    expect(h.updateCalls).toHaveLength(2);
+    await p.stop();
+  });
+
+  it('a server source that never resolves does not hold the playback tick', async () => {
+    h.hang = true;
+    const u = await env.pool.query<{ id: string }>("insert into users(id, authentik_sub, email, name, role, jellyfin_user_id, jellyfin_username, jellyfin_pw_enc) values (gen_random_uuid(),'sub-hang',null,'Anna Beispiel','friend','jfhang','anna','x') returning id");
+    await env.pool.query("insert into devices(user_id, device_id, label, name, client, ha, approved) values ($1, 'device-raw-id-hang-0000000000', 'Browser', 'Wohnzimmer TV', 'tizen', true, true)", [u.rows[0]!.id]);
+    const p = createPublisher(ctx, { connect, now: () => clock });
+    await p.start();
+    client.emit('connect');
+    await step(4000);
+    expect(pubs.filter((x) => /^friendflix\/device\/[0-9a-f]+\/playback$/.test(x.topic)).map((x) => x.payload)).toEqual(['idle']);
+    expect(on('friendflix/server/streams')).toEqual([]);
+    h.hang = false;
+    await p.stop();
+    await env.pool.query("delete from users where authentik_sub = 'sub-hang'");
   });
 
   it('a request or a finished recording becomes a server event without a user field', async () => {
