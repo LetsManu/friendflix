@@ -55,7 +55,8 @@ Attribute des Sensors, dieselben stehen in jedem Ereignis neben `event_type`:
 - `runtime_s`, `position_s`: `position_s` wird höchstens alle 30 s neu gesendet, nicht bei jedem Fortschrittsbericht; beide sind bei Live-TV null
 - `started_at`: ISO-Zeit, zu der die Sitzung zuerst gesehen wurde
 - `device`, `device_key`
-- `season`, `episode`, `via`: **reserviert**, derzeit immer null (FriendFlix kennt Staffel- und Folgennummer und die Cast-Übergabe an dieser Stelle noch nicht)
+- `season`, `episode`: Staffel- und Folgennummer einer Folge (bei allem anderen null, ebenso wenn der Mediaserver sie nicht kennt; Specials sind Staffel 0)
+- `via`: `chromecast` oder `airplay`, solange das Gerät die Wiedergabe an ein Chromecast- oder AirPlay-Ziel übergeben hat, sonst null
 
 Ist das Gerät `idle`, sind alle Medien-Attribute null. Mehrere Wiedergaben auf einem Gerät: Die neueste wird gezeigt, und wenn sie endet, erscheint die ältere wieder, ohne neues `started`. Live-TV pausiert nie. Wiedergaben, die nur ein Fähigkeitstest sind (der Test „kann dieser Fernseher das abspielen“), und Wiedergaben auf dem Mediaserver außerhalb des FriendFlix-Players werden nie gemeldet.
 
@@ -67,7 +68,7 @@ Ist das Gerät `idle`, sind alle Medien-Attribute null. Mehrere Wiedergaben auf 
 | *Systemcheck* / *System check* | Sensor | `friendflix/server/systemcheck` | `ok`, `warning`, `error`; Attribut `failing`: die IDs der fehlschlagenden Prüfungen |
 | *Update verfügbar* / *Update available* | Binärsensor | `friendflix/server/update` | an/aus; Attribut `latest_version` |
 | *Laufende Aufnahmen* / *Recordings in progress* | Sensor | `friendflix/server/recordings` | Anzahl laufender Live-TV-Aufnahmen (0, wenn Live-TV aus ist) |
-| *FriendFlix-Ereignis* / *FriendFlix event* | Event | `friendflix/server/event` (nicht retained) | `request_available` (Attribute `title`, `type` = `movie` oder `tv`; kein Nutzername), `recording_finished` (`title`, `channel`) |
+| *FriendFlix-Ereignis* / *FriendFlix event* | Event | `friendflix/server/event` (nicht retained) | `request_available` (Attribute `title`, `type` = `movie` oder `tv`; kein Nutzername), `recording_finished` (`title`, `channel`; die Aufnahme eines Kinderprofils nur mit *Kinderprofile melden*) |
 
 Die Serverwerte werden bei Änderung gesendet und mindestens alle 5 Minuten. Der Update-Sensor fragt höchstens alle 10 Minuten nach Update-Infos (dieselben Daten wie die Update-Karte im Admin-Bereich), belastet GitHub also nicht zusätzlich; dazwischen gilt die letzte Antwort.
 
@@ -81,7 +82,7 @@ Die Serverwerte werden bei Änderung gesendet und mindestens alle 5 Minuten. Der
 
 ### Kinderprofile
 
-Die Wiedergabe eines Kinderprofils meldet **nichts**, solange *Kinderprofile melden* aus ist: Das Gerät zeigt `idle`, und auch ein `stopped`-Ereignis trägt den Titel nicht. Mit eingeschaltetem Schalter werden Kinderprofile wie alle anderen gemeldet. Der Schalter gilt für alle; einzelne Profile lassen sich nicht getrennt wählen.
+Die Wiedergabe eines Kinderprofils meldet **nichts**, solange *Kinderprofile melden* aus ist: Das Gerät zeigt `idle`, und auch ein `stopped`-Ereignis trägt den Titel nicht. Das gilt auch, wenn ein Kinderprofil von einem freigegebenen Gerät an ein Chromecast- oder AirPlay-Ziel castet, und für `recording_finished` einer Aufnahme, die ein Kinderprofil angelegt hat. Mit eingeschaltetem Schalter werden Kinderprofile wie alle anderen gemeldet. Der Schalter gilt für alle; einzelne Profile lassen sich nicht getrennt wählen.
 
 ## Seite von Home Assistant
 
@@ -111,10 +112,11 @@ automation:
 ## Gut zu wissen
 
 - **Neustart.** Nach einem Neustart des Backends sendet FriendFlix kein `started` für Wiedergaben, die schon laufen; deren Zustand wird neu gesendet (retained Sensor), erst spätere Änderungen erzeugen Ereignisse. Ereignisse während eines Broker-Ausfalls gehen verloren; der jeweils neueste Zustand pro Entität wird beim Wiederverbinden gesendet.
-- **Wann Entitäten verschwinden.** Home Assistant löscht eine Entität (samt Bereich, geänderter ID und Automationen, die auf sie zeigen), wenn ihre retained Discovery-Konfiguration geleert wird. FriendFlix tut das nur, wenn Home Assistant **ausgeschaltet** wird, die **Broker-Adresse** wechselt oder das **Discovery-Präfix** wechselt, und räumt zuerst die Themen des alten Brokers. Port, TLS, Benutzer oder Passwort zu ändern verbindet nur neu und behält alle Entitäten. Reste von Geräten, die es nicht mehr gibt, werden nach jedem Verbinden aufgeräumt.
+- **Wann Entitäten verschwinden.** Home Assistant löscht eine Entität (samt Bereich, geänderter ID und Automationen, die auf sie zeigen), wenn ihre retained Discovery-Konfiguration geleert wird. FriendFlix tut das nur, wenn Home Assistant **ausgeschaltet** wird, die **Broker-Adresse** wechselt oder das **Discovery-Präfix** wechselt, und räumt zuerst die Themen des alten Brokers. Port, TLS, Benutzer oder Passwort zu ändern verbindet nur neu und behält alle Entitäten. Reste von Geräten, die es nicht mehr gibt, werden nach jedem Verbinden aufgeräumt. Zum Aufräumen braucht FriendFlix eine Verbindung zum Broker: Ist er beim Ausschalten oder beim Wechsel von Adresse oder Präfix nicht erreichbar, wird nichts geleert, und die Entitäten bleiben in Home Assistant *nicht verfügbar*, bis du die Integration am selben Broker wieder einschaltest (das Aufräumen nach dem Verbinden entfernt sie) oder das Gerät auf der MQTT-Seite von Home Assistant löschst.
 - **Eine Wiedergabe, die einfach verschwindet** (App beendet, kein Stopp-Bericht), endet mit genau einem `stopped`, sobald ihr Live-Eintrag abläuft (nach etwa 45 s).
 - **Verzögerung.** FriendFlix liest die Live-Einträge alle 2 s, Home Assistant erfährt von Start, Pause oder Ende also etwa 2 s nach dem Bericht des Players.
 - **Test-Wiedergaben** auf Fernsehern werden nie gemeldet.
+- **Mehrere Backend-Replikate.** Ein Webhook „Titel verfügbar“, der bei einem Replikat mit `BACKGROUND_JOBS=false` ankommt, wird nicht gemeldet (dieses Replikat hat keine Broker-Verbindung); richte den Webhook auf die Instanz mit `BACKGROUND_JOBS=true`, wenn du jedes `request_available` brauchst.
 
 ## Fehlersuche
 

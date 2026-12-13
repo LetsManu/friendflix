@@ -55,7 +55,8 @@ Attributes of the sensor, and the same ones in every event next to `event_type`:
 - `runtime_s`, `position_s`: `position_s` is republished at most every 30 s, not on every progress report; both are null for Live TV
 - `started_at`: ISO time the session was first seen
 - `device`, `device_key`
-- `season`, `episode`, `via`: **reserved**, currently always null (FriendFlix does not know the season and episode numbers or the cast hand-off at this point)
+- `season`, `episode`: the season and episode number of an episode (null for anything else, or when the media server does not know them; specials are season 0)
+- `via`: `chromecast` or `airplay` while the device has handed the play to a Chromecast or an AirPlay target, else null
 
 When the device is `idle` every media attribute is null. Several play sessions on one device: the newest shows, and when it ends the older one shows again, without a new `started`. Live TV never pauses. Plays that are only a capability probe (the "can this TV play it" test) and plays on the media server outside FriendFlix's own player never publish.
 
@@ -67,7 +68,7 @@ When the device is `idle` every media attribute is null. Several play sessions o
 | *Systemcheck* / *System check* | sensor | `friendflix/server/systemcheck` | `ok`, `warning`, `error`; attribute `failing`: the ids of the failing checks |
 | *Update verfügbar* / *Update available* | binary sensor | `friendflix/server/update` | on/off; attribute `latest_version` |
 | *Laufende Aufnahmen* / *Recordings in progress* | sensor | `friendflix/server/recordings` | number of Live TV recordings running (0 when Live TV is off) |
-| *FriendFlix-Ereignis* / *FriendFlix event* | event | `friendflix/server/event` (not retained) | `request_available` (attributes `title`, `type` = `movie` or `tv`; no user name), `recording_finished` (`title`, `channel`) |
+| *FriendFlix-Ereignis* / *FriendFlix event* | event | `friendflix/server/event` (not retained) | `request_available` (attributes `title`, `type` = `movie` or `tv`; no user name), `recording_finished` (`title`, `channel`; a kids profile's recording only with *Kinderprofile melden*) |
 
 The server values are published when they change and at least every 5 minutes. The update sensor asks for update information at most every 10 minutes (the same data as the Admin update card), so it adds no extra load on GitHub; between two asks the last answer stands.
 
@@ -81,7 +82,7 @@ The server values are published when they change and at least every 5 minutes. T
 
 ### Kids profiles
 
-Playback of a kids profile publishes **nothing** while *Kinderprofile melden* is off: the device shows `idle`, not even a `stopped` event carries the title. With the switch on, kids profiles are reported like any other. The switch is global; a person cannot report one profile and not another.
+Playback of a kids profile publishes **nothing** while *Kinderprofile melden* is off: the device shows `idle`, not even a `stopped` event carries the title. This includes a kids profile casting to a Chromecast or AirPlay target from an opted-in device, and `recording_finished` for a recording a kids profile made. With the switch on, kids profiles are reported like any other. The switch is global; a person cannot report one profile and not another.
 
 ## Home Assistant side
 
@@ -111,10 +112,11 @@ automation:
 ## Behaviour worth knowing
 
 - **Restart.** After a backend restart FriendFlix does not send `started` for sessions that are already playing; their state is republished (retained sensor), only later changes produce events. Events during a broker outage are dropped; the latest state per entity is published on reconnect.
-- **When entities are removed.** Home Assistant deletes an entity (and its area, renamed id and automations that refer to it) when its retained discovery config is emptied. FriendFlix does that only when Home Assistant is **switched off**, the **broker host** changes or the **discovery prefix** changes, and clears the old broker's topics first. Changing port, TLS, user or password just reconnects and keeps all entities. Leftover configs of devices that no longer exist are cleaned up after each connect.
+- **When entities are removed.** Home Assistant deletes an entity (and its area, renamed id and automations that refer to it) when its retained discovery config is emptied. FriendFlix does that only when Home Assistant is **switched off**, the **broker host** changes or the **discovery prefix** changes, and clears the old broker's topics first. Changing port, TLS, user or password just reconnects and keeps all entities. Leftover configs of devices that no longer exist are cleaned up after each connect. Clearing needs a connection to the broker: if the broker is unreachable at the moment you switch off or change host or prefix, nothing is cleared and the entities stay *unavailable* in Home Assistant until you switch the integration on again on the same broker (the cleanup after connecting removes them) or delete the device on Home Assistant's MQTT page.
 - **A session that vanishes** (app killed, no stop report) ends with one `stopped` once its live record expires (about 45 s).
 - **Delay.** FriendFlix reads the live records every 2 s, so Home Assistant learns of a start, pause or stop about 2 s after the player reports it.
 - **Probe and test plays** on TVs never publish.
+- **Several backend replicas.** A request-available webhook that lands on a replica with `BACKGROUND_JOBS=false` is not published (that replica has no broker connection); point the webhook at the instance with `BACKGROUND_JOBS=true` if you need every `request_available`.
 
 ## Troubleshooting
 
