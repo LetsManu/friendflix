@@ -297,5 +297,12 @@ const settings: Translation<typeof de> = {
       },
     },
   },
+  homeassistant: {
+    label: 'Connection to Home Assistant',
+    state: { connected: 'Connected', connecting: 'Connecting …', off: 'Off', error: 'Error: {reason}' },
+    error: { unreachable: 'Broker unreachable', unauthorized: 'Sign-in refused', invalid: 'TLS error', timeout: 'Timed out', unexpected: 'Unexpected error' },
+    since: 'since {when}',
+    statusFailed: 'The status could not be loaded.',
+  },
 };
 export default settings;

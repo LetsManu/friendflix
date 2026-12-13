@@ -298,4 +298,12 @@ export default {
       },
     },
   },
+  /** Admin → Einstellungen → Home Assistant: the connection's status line (state, error code, since when) */
+  homeassistant: {
+    label: 'Verbindung zu Home Assistant',
+    state: { connected: 'Verbunden', connecting: 'Verbinde …', off: 'Aus', error: 'Fehler: {reason}' },
+    error: { unreachable: 'Broker nicht erreichbar', unauthorized: 'Anmeldung abgelehnt', invalid: 'TLS-Fehler', timeout: 'Zeitüberschreitung', unexpected: 'Unerwarteter Fehler' },
+    since: 'seit {when}',
+    statusFailed: 'Der Status ließ sich nicht laden.',
+  },
 } as const;

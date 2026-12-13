@@ -84,6 +84,8 @@ export interface MockState {
   accountSaved?: { name: string; avatar: string };
   /** own devices (GET /api/devices, POST /api/devices/:id/sign-out keeps one, DELETE /api/devices/:id drops it) */
   devices: MockDevice[];
+  /** GET /api/devices `haEnabled` (the Home Assistant integration is on: /devices shows the switch per device); PUT /api/devices/:id/ha answers 409 ha_off for `on` while false */
+  haEnabled: boolean;
   /** answer of POST /api/sessions/revoke-others */
   revokedOthers: number;
   /** POST /api/account/delete answers 401 reauth_required even inside the reauth window (it ran out meanwhile) */
@@ -174,7 +176,7 @@ export interface MockSecurity {
   usernameChange?: boolean;
   problem?: 'service_token' | 'unreachable' | 'error' | 'not_configured' | null;
 }
-export interface MockDevice { id: string; label: string; /** the user's own name (PATCH /api/devices/:id) */ name: string | null; kind: 'web' | 'tizen' | 'webos' | 'firetv' | 'desktop' | 'android' | null; approved: boolean; current: boolean; created_at: string; last_seen: string }
+export interface MockDevice { id: string; label: string; /** the user's own name (PATCH /api/devices/:id) */ name: string | null; kind: 'web' | 'tizen' | 'webos' | 'firetv' | 'desktop' | 'android' | null; approved: boolean; current: boolean; created_at: string; last_seen: string; /** reported to Home Assistant (PUT /api/devices/:id/ha); absent = false */ ha?: boolean }
 
 const daysAgo = (n: number): string => new Date(Date.now() - n * 864e5).toISOString();
 /** GET /api/library/new-for-you: a film with a seed and a trait, a series with only a trait, a film without a reason (v1 style) */
@@ -223,6 +225,7 @@ export function freshState(): MockState {
       { id: 'dev-current-0000000001', label: 'Chrome auf Linux', name: null, kind: 'web', approved: true, current: true, created_at: '2026-09-01T10:00:00Z', last_seen: '2026-10-14T09:00:00Z' },
       { id: 'dev-phone-00000000002', label: 'Safari auf iOS', name: null, kind: 'web', approved: true, current: false, created_at: '2026-09-02T10:00:00Z', last_seen: '2026-10-12T20:15:00Z' },
     ],
+    haEnabled: false,
     revokedOthers: 2,
     loginArt: { status: 200, images: [] },
     brand: structuredClone(DEFAULT_BRAND_ANSWER), // a copy per test: a spec may change it
@@ -382,7 +385,15 @@ export async function installApi(ctx: BrowserContext, st: MockState): Promise<vo
       const item = sp.get('item');
       return J({ handoff: (item ? st.handoff.byItem[item] : st.handoff.home) ?? null }, 200, { 'cache-control': 'no-store' });
     }
-    if (p === '/api/devices' && m === 'GET') return J({ devices: st.devices });
+    if (p === '/api/devices' && m === 'GET') return J({ devices: st.devices.map((d) => ({ ...d, ha: d.ha ?? false })), haEnabled: st.haEnabled });
+    if ((mm = p.match(/^\/api\/devices\/([^/]+)\/ha$/)) && m === 'PUT') {
+      const on = (body() as { on: boolean }).on === true;
+      if (on && !st.haEnabled) return J({ error: 'ha_off' }, 409);
+      const d = st.devices.find((x) => x.id === mm![1]);
+      if (!d) return J({ error: 'not_found' }, 404);
+      d.ha = on;
+      return J({ ok: true, ha: on });
+    }
     if ((mm = p.match(/^\/api\/devices\/([^/]+)\/sign-out$/)) && m === 'POST') return J({ revoked: 1 }); // the device stays (approved)
     if ((mm = p.match(/^\/api\/devices\/([^/]+)$/)) && m === 'PATCH') {
       const d = st.devices.find((x) => x.id === mm![1]);

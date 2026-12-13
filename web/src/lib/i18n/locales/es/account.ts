@@ -277,6 +277,8 @@ const es: Translation<typeof de> = {
     nameInvalid: 'Usa de 1 a 40 caracteres, sin caracteres de control.',
     renameFailed: 'No se pudo cambiar el nombre. Inténtalo de nuevo.',
     actions: 'Acciones',
+    haSwitch: 'Informar a Home Assistant',
+    haOff: 'Home Assistant está desactivado en Administración.',
   },
   invite: {
     pageTitle: 'Invitación',

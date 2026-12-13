@@ -301,5 +301,12 @@ const settings: Translation<typeof de> = {
       },
     },
   },
+  homeassistant: {
+    label: 'Connexion à Home Assistant',
+    state: { connected: 'Connecté', connecting: 'Connexion …', off: 'Désactivé', error: 'Erreur : {reason}' },
+    error: { unreachable: 'Broker injoignable', unauthorized: 'Connexion refusée', invalid: 'Erreur TLS', timeout: 'Délai dépassé', unexpected: 'Erreur inattendue' },
+    since: 'depuis {when}',
+    statusFailed: 'Le statut n’a pas pu être chargé.',
+  },
 };
 export default settings;

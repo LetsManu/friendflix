@@ -68,6 +68,8 @@ export interface AdminState {
   seerrUp: boolean;
   /** make GET /api/admin/summary fail (500) */
   summaryFails: boolean;
+  /** GET /api/admin/homeassistant/status (backend homeassistant/publisher.ts HaStatus: a state, an error code, since when) */
+  haStatus: { state: 'off' | 'connecting' | 'connected' | 'error'; error?: 'unreachable' | 'unauthorized' | 'invalid' | 'timeout' | 'unexpected'; since: string };
   /** Admin -> Live-TV (enable card, enable / disable) */
   livetv: LivetvMock;
   /** recommendation item index (summary.recoIndex) */
@@ -701,6 +703,7 @@ export function adminState(): AdminState {
     ],
     seerrUp: true,
     summaryFails: false,
+    haStatus: { state: 'off', since: '2026-12-13T08:00:00.000Z' },
     recoIndex: { supported: true, running: false, items: 1234, updatedAt: ago(3) },
     livetv: livetvMock(),
     leaving: [leavingRow('00000000000000000000000000000001', 1, 'Lizenz endet'), leavingRow('00000000000000000000000000000002', 5, null), leavingRow('00000000000000000000000000000003', 20, 'Rechte laufen aus')],
@@ -1536,6 +1539,7 @@ export function adminRoute(st: AdminState, m: string, p: string, sp: URLSearchPa
   if (p.startsWith('/api/admin/livetv/groups')) return ltvGroupsRoute(st, m, p, body, J);
   if (p.startsWith('/api/admin/livetv/recordings')) { const r = recAdminRoute(st.livetv.rec, m, p, sp, body, J); if (r) return r; }
   if (p.startsWith('/api/admin/livetv/')) return livetvRoute(st.livetv, m, p, sp, body, J);
+  if (p === '/api/admin/homeassistant/status' && m === 'GET') return J(st.haStatus);
   if (p === '/api/admin/summary') return st.summaryFails ? J({ error: 'boom' }, 500) : J(adminSummary(st));
   if (p === '/api/admin/status') {
     const s = adminSummary(st);

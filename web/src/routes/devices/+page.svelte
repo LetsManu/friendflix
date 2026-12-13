@@ -8,10 +8,19 @@
   import { confirm } from '#lib/ui/confirm';
   import Rich from '#lib/i18n/Rich.svelte';
   import { onMount, tick } from 'svelte';
-  import { api, ApiError, type OwnDevice } from '#lib/api';
+  import { api, ApiError, type OwnDevice, type OwnDevices } from '#lib/api';
+  import { haErrorText, haSwitchShown, overlayPending, toggleHa } from '#lib/account/haSwitch';
+  import Toggle from '#lib/ui/Toggle.svelte';
   type Dev = OwnDevice;
   let devices: Dev[] = [], me: { deviceApproved: boolean } | null = null, msg = '', err = '', busy = '';
-  const load = async () => { devices = (await api('/api/devices')).devices; };
+  /** Home Assistant (switch *An Home Assistant melden* per device, only while the integration is on): the values still on their way */
+  let haEnabled = false, haBusy = new Set<string>();
+  const haPending = new Map<string, boolean>();
+  const load = async () => {
+    const r = await api<OwnDevices>('/api/devices');
+    devices = overlayPending(r.devices, haPending);
+    haEnabled = haSwitchShown(r.haEnabled);
+  };
   onMount(() => {
     void load();
     api('/api/me').then((m) => (me = m)).catch(() => undefined);
@@ -53,6 +62,12 @@
       await stopEdit(d.id);
     } catch { err = tr('account.devices.renameFailed'); }
     finally { saving = false; }
+  }
+  /** switches at once; a refused call puts the switch back and says why in the status line */
+  async function setHa(d: Dev, on: boolean) {
+    msg = ''; err = '';
+    const r = await toggleHa({ id: d.id, on, get: () => devices, set: (l) => { devices = l; haBusy = new Set(haPending.keys()); }, pending: haPending });
+    if (!r.ok) err = haErrorText(r.error);
   }
   async function revokeOthers() { const r = await api('/api/sessions/revoke-others', { method: 'POST' }); msg = tr('account.devices.revoked', { n: Number(r.revoked) }); }
   async function remove(d: Dev) { if (!(await confirm({ title: tr('account.devices.confirmRemove', { name: shown(d) }), danger: true, confirmLabel: tr('account.devices.remove') }))) return; await api(`/api/devices/${d.id}`, { method: 'DELETE' }); await load(); }
@@ -117,6 +132,12 @@
             {/if}
             <!-- stays in the flow under the form, so the row keeps its height -->
             <span class="nm" class:under={editing === d.id}>{shown(d)} {#if d.current}<span class="badge">{$t('account.devices.thisDevice')}</span>{/if}</span>
+            <!-- comes with the list in the same answer, so the row has it from its first frame; under the rename form it keeps its room -->
+            {#if haEnabled}
+              <div class="ha" class:under={editing === d.id} inert={editing === d.id ? true : undefined}>
+                <Toggle label={$t('account.devices.haSwitch')} checked={d.ha} pending={haBusy.has(d.id)} on:change={(e) => setHa(d, e.detail)} />
+              </div>
+            {/if}
           </div>
         </div>
         <div role="cell" class="c-seen" inert={editing === d.id ? true : undefined} aria-hidden={editing === d.id ? 'true' : undefined}>{fmtDateTime(d.last_seen)}</div>
@@ -151,6 +172,7 @@
   .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .spacer { height: 3.5rem; }
   .nm { overflow-wrap: anywhere; display: block; } .nm.under { visibility: hidden; }
+  .ha { margin-top: .2rem; } .ha.under { visibility: hidden; }
   /* while editing, the form lies over its whole row: rows keep their natural height and nothing moves */
   .edit { position: absolute; z-index: 3; left: 0; right: 0; top: 0; min-height: 100%; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .4rem .6rem; background: var(--fr-solid); box-shadow: 0 0 0 1px var(--line); border-radius: 6px; }
   .fld { flex: 1 1 10rem; min-width: 0; height: 44px; padding-block: 0; box-sizing: border-box; }

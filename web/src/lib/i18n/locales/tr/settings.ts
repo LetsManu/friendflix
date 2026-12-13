@@ -300,5 +300,12 @@ const settings: Translation<typeof de> = {
       },
     },
   },
+  homeassistant: {
+    label: 'Home Assistant bağlantısı',
+    state: { connected: 'Bağlı', connecting: 'Bağlanıyor …', off: 'Kapalı', error: 'Hata: {reason}' },
+    error: { unreachable: 'Broker’a ulaşılamıyor', unauthorized: 'Oturum açma reddedildi', invalid: 'TLS hatası', timeout: 'Zaman aşımı', unexpected: 'Beklenmeyen hata' },
+    since: '{when} itibarıyla',
+    statusFailed: 'Durum yüklenemedi.',
+  },
 };
 export default settings;

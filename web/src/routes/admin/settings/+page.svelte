@@ -18,7 +18,8 @@
    * place; choosing one clears the query and opens `?setting=<KEY>`; Esc clears. Nothing is edited in the result list.
    * Leaving the page (a Live-TV result or link, the menu) with unsaved drafts asks first; a tab switch or a deep link on this page does not.
    * The media tab starts with the card *Medienserver* (lib/admin/mediaserver); the address card (`media` group) shows unless the media
-   * server is a managed one.
+   * server is a managed one. The Home Assistant card starts with its connection's status line (HaStatus: polled while the
+   * notifications tab is the open one and the page is visible).
    */
   import { onDestroy, onMount, tick } from 'svelte';
   import { goto } from '$app/navigation';
@@ -37,6 +38,7 @@
   import { toast } from '#lib/ui/toast';
   import { refreshSummary } from '#lib/admin/summary';
   import MailStatus from '#lib/admin/settings/MailStatus.svelte';
+  import HaStatus from '#lib/admin/settings/HaStatus.svelte';
   import AuthentikSync from '#lib/admin/settings/AuthentikSync.svelte';
   import MediaServerCard from '#lib/admin/mediaserver/MediaServerCard.svelte';
   import SettingRow from '#lib/admin/settings/SettingRow.svelte';
@@ -72,6 +74,8 @@
   let resumeNotice: 'resumed' | 'dropped' | 'failed' | null = null;
   /** saves and good tests of the mail group: the E-Mail card's status line reads the new state after each */
   let mailSaves = 0;
+  /** saves of the homeassistant group: its status line reads the new state after each */
+  let haSaves = 0;
   /** the action repeated after a re-authentication runs: another reauth_required is an error, not a new round trip */
   let resuming = false;
 
@@ -245,6 +249,7 @@
     if (res.ok) {
       markSaved(group);
       if (group === 'mail') mailSaves++;
+      if (group === 'homeassistant') haSaves++;
       // the admin menu shows the optional Live-TV entry by this switch: no waiting for the next summary refresh
       if ('LIVETV_OFFER_HIDDEN' in values) void refreshSummary();
       for (const k of Object.keys(values)) delete edits[k];
@@ -379,6 +384,7 @@
             <Button variant="secondary" size="sm" icon="activity" pending={$busyKeys.has(`set:test:${g.id}`)} on:click={() => test(g.id)}>{$t('settings.test')}</Button>
           {/if}
         </svelte:fragment>
+        {#if g.id === 'homeassistant'}<HaStatus reload={haSaves} />{/if}
         <form novalidate on:submit|preventDefault={() => save(g.id)}>
           {#each g.items as item (item.key)}
             <!-- errorText(code, item.key): a key's own error text (settings.keyErrors, PLEX_URL invalid_url) -->

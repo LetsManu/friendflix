@@ -277,6 +277,8 @@ const it: Translation<typeof de> = {
     nameInvalid: 'Usa da 1 a 40 caratteri, senza caratteri di controllo.',
     renameFailed: 'Impossibile rinominare il dispositivo. Riprova.',
     actions: 'Azioni',
+    haSwitch: 'Segnala a Home Assistant',
+    haOff: 'Home Assistant è disattivato in Admin.',
   },
   invite: {
     pageTitle: 'Invito',

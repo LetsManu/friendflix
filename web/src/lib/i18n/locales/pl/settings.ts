@@ -302,5 +302,12 @@ const settings: Translation<typeof de> = {
       },
     },
   },
+  homeassistant: {
+    label: 'Połączenie z Home Assistant',
+    state: { connected: 'Połączono', connecting: 'Łączenie …', off: 'Wyłączone', error: 'Błąd: {reason}' },
+    error: { unreachable: 'Broker nieosiągalny', unauthorized: 'Logowanie odrzucone', invalid: 'Błąd TLS', timeout: 'Przekroczono limit czasu', unexpected: 'Nieoczekiwany błąd' },
+    since: 'od {when}',
+    statusFailed: 'Nie udało się wczytać stanu.',
+  },
 };
 export default settings;
