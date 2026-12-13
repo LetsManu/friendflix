@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 FriendFlix can report to [Home Assistant](https://www.home-assistant.io/) over MQTT, **read-only**: Home Assistant learns when playback starts, pauses, resumes or stops on a device, and a few facts about the server. The classic use is an automation that dims the lights when a film starts on the living-room TV. Entities appear in Home Assistant by themselves (MQTT discovery), no YAML needed. There is no control from Home Assistant: FriendFlix subscribes to no command topic and holds no Home Assistant token.
 
-Nothing here is needed to run FriendFlix. Playback never waits for the broker: publishing runs in the background, and an unreachable broker only shows up as a status line in Admin.
+Nothing here is needed to run FriendFlix. Playback never waits for the broker: publishing runs in the background, and an unreachable broker only shows up as a status line in Admin. *Deutsch: [de/homeassistant.md](de/homeassistant.md)*
 
 ## What you need
 

@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 FriendFlix kann per MQTT an [Home Assistant](https://www.home-assistant.io/) melden, **nur lesend**: Home Assistant erfährt, wann auf einem Gerät die Wiedergabe startet, pausiert, weiterläuft oder endet, dazu ein paar Fakten über den Server. Der klassische Fall ist eine Automation, die das Licht dimmt, wenn auf dem Wohnzimmer-Fernseher ein Film beginnt. Die Entitäten erscheinen von selbst in Home Assistant (MQTT-Discovery), ganz ohne YAML. Steuern kannst du FriendFlix von Home Assistant aus nicht: FriendFlix abonniert kein Befehlsthema und hält kein Home-Assistant-Token.
 
-Für den Betrieb von FriendFlix ist nichts davon nötig. Die Wiedergabe wartet nie auf den Broker: Das Melden läuft im Hintergrund, und ein nicht erreichbarer Broker zeigt sich nur als Statuszeile im Admin-Bereich.
+Für den Betrieb von FriendFlix ist nichts davon nötig. Die Wiedergabe wartet nie auf den Broker: Das Melden läuft im Hintergrund, und ein nicht erreichbarer Broker zeigt sich nur als Statuszeile im Admin-Bereich. *English: [../homeassistant.md](../homeassistant.md)*
 
 ## Was du brauchst
 
@@ -29,7 +29,7 @@ Für den Betrieb von FriendFlix ist nichts davon nötig. Die Wiedergabe wartet n
    | *Discovery-Präfix* | `HA_DISCOVERY_PREFIX` | `homeassistant` | Nur ändern, wenn du es in den MQTT-Einstellungen von Home Assistant auch geändert hast. |
    | *Kinderprofile melden* | `HA_KIDS` | aus | Siehe [Kinderprofile](#kinderprofile). |
 
-   Ein Wert aus der `.env` oder als Docker-Secret hat Vorrang und erscheint gesperrt, wie bei jeder Einstellung ([setup.md §15]X). Speichern wirkt sofort, ohne Neustart.
+   Ein Wert aus der `.env` oder als Docker-Secret hat Vorrang und erscheint gesperrt, wie bei jeder Einstellung ([setup.md §15](setup.md#15-fortgeschritten-konfiguration-über-die-umgebung)). Speichern wirkt sofort, ohne Neustart.
 2. Drück *Testen*. FriendFlix verbindet sich, sendet eine nicht gespeicherte (nicht retained) Nachricht an `friendflix/probe` und trennt wieder. Das Ergebnis steht in Worten da (Broker nicht erreichbar, Anmeldung abgelehnt, TLS-Fehler, Zeitüberschreitung nach 5 s). Die echten Themen berührt der Test nie.
 3. Die Statuszeile *Verbindung zu Home Assistant* zeigt *Verbunden*, *Verbinde …* oder den letzten Fehler und seit wann. Ein Broker, der ausgefallen ist, oder ein falsches Passwort hält FriendFlix weder beim Start noch beim Abspielen auf; es verbindet sich von selbst neu und wartet dabei 2 s, verdoppelt bis höchstens 60 s zwischen den Versuchen.
 4. Jeder schaltet seine eigenen Geräte selbst ein: Auf der Seite **Geräte** (`/devices`) hat jedes Gerät den Schalter *An Home Assistant melden*, standardmäßig aus und nur sichtbar, solange Home Assistant im Admin-Bereich eingeschaltet ist. Nur der Besitzer des Geräts kann ihn umlegen, sonst niemand, auch Admins nicht. Was Freunde schauen, erscheint also nie ohne ihr Einverständnis in deinem Home Assistant.
