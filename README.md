@@ -454,6 +454,7 @@ npm run spdx:check                              # licence headers, as in CI
 | UI kit, glass look and admin shell | [docs/ui-kit.md](docs/ui-kit.md) |
 | Branding: name, byline, logo and symbol, colours, where it shows, image rules | [docs/branding.md](docs/branding.md) |
 | E-Mail: SMTP settings, providers, your own mail server, which mails people get, unsubscribing, outbox and error codes | [docs/mail.md](docs/mail.md) |
+| Home Assistant: MQTT broker, entities and topics, per-device switch, kids profiles, example automation | [docs/homeassistant.md](docs/homeassistant.md), [docs/de/homeassistant.md](docs/de/homeassistant.md) |
 | Languages and translations | [docs/i18n.md](docs/i18n.md) |
 | Security model, trust boundaries, updater and livetv hardening | [docs/security.md](docs/security.md) |
 | Reproducible builds: rebuild an image and compare its digest | [docs/reproducible-builds.md](docs/reproducible-builds.md) |
