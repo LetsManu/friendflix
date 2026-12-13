@@ -78,6 +78,12 @@ export interface PlaybackReporter {
 export const abilityOf = (st: HevcState): 'ready' | 'off' | 'unproven' | 'unhealthy' =>
   st === 'ready' ? 'ready' : st === 'unproven' ? 'unproven' : st === 'failed' || st === 'slow' || st === 'runtime_failed' ? 'unhealthy' : 'off';
 
+/** an episode's season and episode number (Home Assistant attributes); nothing for other items or when the server does not know them */
+const episodeOf = (item: ItemDto): { season?: number; episode?: number } => item.type !== 'Episode' ? {} : {
+  ...(Number.isInteger(item.parentIndexNumber) ? { season: item.parentIndexNumber } : {}),
+  ...(Number.isInteger(item.indexNumber) ? { episode: item.indexNumber } : {}),
+};
+
 /**
  * `opts.elapsedMs`: the watch time this report closes, when the caller knows it better than the live record's last update (continuous
  * AirPlay: the server is the only reporter and the token refresh moves `updatedAt` every 20 s). Absent = since the last update, at most 30 s.
@@ -111,8 +117,9 @@ export async function playbackReport(ctx: Ctx, kind: PlaybackKind, b: PlaybackRe
     const item = await ctx.jf.item(who.jfUser, b.itemId); // access check: the user must be able to see the item
     elapsed = false;
     const fresh: Live = {
-      userId: user.id, userName: user.name, profileName: who.profile?.is_owner ? undefined : who.profile?.name, itemId: b.itemId, title: item.name, seriesName: item.seriesName, seriesId: item.seriesId, type: item.type ?? 'Unknown',
+      userId: user.id, userName: user.name, profileName: who.profile?.is_owner ? undefined : who.profile?.name, kids: Boolean(who.profile?.kids) || undefined, itemId: b.itemId, title: item.name, seriesName: item.seriesName, seriesId: item.seriesId, type: item.type ?? 'Unknown', ...episodeOf(item),
       positionTicks: ticks, runtimeTicks: item.runtimeTicks, isPaused: false, playSessionId: b.playSessionId, updatedAt: Date.now(), source: 'portal', deviceId: who.deviceId,
+      ...(b.probe ? { probe: true as const } : {}),
     };
     live = fresh;
     if (kind !== 'Playing/Stopped') {
@@ -134,10 +141,14 @@ export async function playbackReport(ctx: Ctx, kind: PlaybackKind, b: PlaybackRe
     // a live record the cast token's touch made before the first report (cast.ts touch: item id and title only): the item's facts
     // once (hand-off series and runtime). The token's creation already checked access, so a failed lookup keeps the record as it is.
     const item = await ctx.jf.item(who.jfUser, b.itemId).catch(() => null);
-    if (item) live = { ...live, title: live.title || item.name, seriesName: item.seriesName, seriesId: item.seriesId, type: item.type ?? 'Unknown', runtimeTicks: item.runtimeTicks };
+    if (item) live = { ...live, title: live.title || item.name, seriesName: item.seriesName, seriesId: item.seriesId, type: item.type ?? 'Unknown', runtimeTicks: item.runtimeTicks, ...episodeOf(item) };
   }
   const prev = live.updatedAt;
-  live = { ...live, positionTicks: ticks, isPaused: b.isPaused, updatedAt: Date.now() };
+  // every report states the reporting profile's kids flag and the cast hand-off: a record the cast token's touch wrote before the first
+  // report (cast.ts) gets them here at the latest, before the report adds the device the Home Assistant publisher shows it on. Once
+  // kids, the play session stays kids.
+  const kids = Boolean(who.profile?.kids || live.kids);
+  live = { ...live, ...(kids ? { kids: true } : {}), ...(who.via ? { via: who.via } : {}), positionTicks: ticks, isPaused: b.isPaused, updatedAt: Date.now(), ...(b.probe ? { probe: true as const } : {}) };
   if (kind === 'Playing' || (kind !== 'Playing/Stopped' && !live.playMethod)) {
     // Block 22: play method (client) + the reason the server gave at /info time, device and server identity for the admin view
     const raw = await ctx.kv.get(`pbinfo:${user.id}:${b.playSessionId}`).catch(() => null);

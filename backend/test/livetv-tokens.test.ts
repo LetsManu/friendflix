@@ -388,6 +388,16 @@ describe('live tokens', () => {
     expect(await getLive(env.ctx, ANNA, `ltv-${hash.slice(0, 24)}`)).toBeNull(); // the live record waits for the first fetch
   });
 
+  it('a view on a kids profile writes kids: true', async () => {
+    const kid = randomUUID();
+    await env.pool.query("insert into profiles(id, user_id, name, is_owner, kids, jellyfin_user_id) values ($1, $2, 'Mia', false, true, $3)", [kid, ANNA, 'e'.repeat(32)]);
+    await env.pool.query('update livetv_groups set kid_friendly = true where id = $1', [news]); // a kids profile sees kid-friendly groups only
+    invalidateLivetvRights();
+    const { token, hash } = await mint({ profileId: kid });
+    expect(await status(token)).toBe(200);
+    expect(await getLive(env.ctx, ANNA, `ltv-${hash.slice(0, 24)}`)).toMatchObject({ kids: true, profileName: 'Mia' });
+  });
+
   it('viewer and live record', async () => {
     const { token, hash } = await mint({ remote: true });
     const ps = `ltv-${hash.slice(0, 24)}`;
@@ -398,6 +408,7 @@ describe('live tokens', () => {
     expect(ttlMs(liveViewKey(hash))).toBeLessThanOrEqual(45_000);
     const live = await getLive(env.ctx, ANNA, ps);
     expect(live).toMatchObject({ userId: ANNA, userName: 'Anna Beispiel', itemId: `ch:${nord}`, title: 'Nordlicht TV', source: 'livetv', playSessionId: ps, deviceId: 'dev-anna-1', remote: true });
+    expect(live).not.toHaveProperty('kids'); // a grown-up's view carries no kids flag
     // a second fetch within 20 s writes nothing
     await env.kv.del(liveViewKey(hash));
     await env.kv.del(`play:${ANNA}:${ps}`);

@@ -9,11 +9,20 @@ export interface Live {
   userName: string;
   /** active profile of the account (the stream limit counts per account, this is display only) */
   profileName?: string;
+  /** the active profile is a kids profile (Home Assistant publisher withholds titles); absent = not kids */
+  kids?: boolean;
+  /** written by a TV diagnostic probe's report (`probe: true` in the body): a test play, never published to Home Assistant; absent = a real play */
+  probe?: true;
   itemId: string;
   title: string;
   seriesName?: string;
   /** episodes: their series (device hand-off, handoff.ts) */
   seriesId?: string;
+  /** episodes: season and episode number (the media server's parent index and index number; Home Assistant attributes) */
+  season?: number;
+  episode?: number;
+  /** the play runs on a cast target: the sender's hand-off marker or the cast token's (Home Assistant attribute `via`) */
+  via?: 'chromecast' | 'airplay';
   type?: string;
   positionTicks: number;
   runtimeTicks?: number;

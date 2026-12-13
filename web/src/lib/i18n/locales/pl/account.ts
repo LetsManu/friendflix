@@ -297,6 +297,8 @@ const pl: Translation<typeof de> = {
     nameInvalid: 'Wpisz od 1 do 40 znaków, bez znaków sterujących.',
     renameFailed: 'Nie udało się zmienić nazwy. Spróbuj ponownie.',
     actions: 'Akcje',
+    haSwitch: 'Zgłaszaj do Home Assistant',
+    haOff: 'Home Assistant jest wyłączony w sekcji Admin.',
   },
   invite: {
     pageTitle: 'Zaproszenie',

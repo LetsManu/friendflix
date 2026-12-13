@@ -30,7 +30,7 @@ import { SettingsError } from '../settings/store.js';
  */
 
 export const SETTING_GROUPS: readonly SettingGroup[] = ['general', 'signin', 'media', 'requests', 'notifications', 'push', 'mail', 'sources',
-  'downloads', 'playback', 'livetv', 'recommendations', 'updates', 'health', 'sessions'];
+  'downloads', 'playback', 'livetv', 'recommendations', 'updates', 'health', 'sessions', 'homeassistant'];
 
 export interface SettingView {
   key: string;
@@ -165,6 +165,8 @@ export const CREDENTIAL_DESTINATIONS: Readonly<Record<string, readonly string[]>
   OIDC_CLIENT_SECRET: ['OIDC_ISSUER'], // the token endpoint comes from the issuer's discovery
   // the SMTP login goes to host and port; a new TLS mode could send it over another channel
   MAIL_SMTP_PASSWORD: ['MAIL_SMTP_HOST', 'MAIL_SMTP_PORT', 'MAIL_SMTP_TLS'],
+  // the broker login goes to host, port and TLS mode
+  HA_MQTT_PASSWORD: ['HA_MQTT_HOST', 'HA_MQTT_PORT', 'HA_MQTT_TLS'],
 };
 /** secrets that go to a fixed host (TMDB, OMDb, GitHub), are their own URL (Discord, Portainer webhook) or never leave (inbound, VAPID) */
 export const NO_DESTINATION: readonly string[] = ['TMDB_API_KEY', 'OMDB_API_KEY', 'GITHUB_TOKEN', 'DISCORD_WEBHOOK_URL', 'PORTAINER_WEBHOOK_URL',

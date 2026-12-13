@@ -171,7 +171,13 @@ export interface AccountSecurity {
 /** what kind of client a device is (from its user agent; null until known) */
 export type ClientKind = 'web' | 'tizen' | 'webos' | 'firetv' | 'desktop' | 'android';
 /** `label` is the auto-detected label and `name` the user's own name; show `deviceName(d, tf)` (#lib/handoff/deviceName), never `label` alone */
-export interface OwnDevice { id: string; label: string; name: string | null; kind: ClientKind | null; approved: boolean; current: boolean; created_at: string; last_seen: string }
+/** `ha`: the device is reported to Home Assistant (its own opt-in; only offered while the integration is on) */
+export interface OwnDevice { id: string; label: string; name: string | null; kind: ClientKind | null; approved: boolean; current: boolean; created_at: string; last_seen: string; ha: boolean }
+/** the whole answer of GET /api/devices: `haEnabled` = the Home Assistant integration is switched on in Admin */
+export interface OwnDevices { devices: OwnDevice[]; haEnabled: boolean }
+/** PUT /api/devices/:id/ha: report one own device to Home Assistant or stop (409 `ha_off` for `on` while the integration is off) */
+export const setDeviceHa = (id: string, on: boolean): Promise<{ ok: true; ha: boolean }> =>
+  api<{ ok: true; ha: boolean }>(`/api/devices/${encodeURIComponent(id)}/ha`, { method: 'PUT', body: { on } });
 export interface MeProfile { id: string; name: string; avatar: string; isOwner: boolean; kids?: boolean; /** parental cap of a kids profile (0/6/12) */ maxRating?: number }
 
 // ---- shared item cache: the modal / item page render instantly from what a card already had, then revalidate ----

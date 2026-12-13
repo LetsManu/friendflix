@@ -279,6 +279,8 @@ export default {
     nameInvalid: 'Bitte 1 bis 40 Zeichen ohne Steuerzeichen.',
     renameFailed: 'Umbenennen hat nicht geklappt. Bitte noch einmal versuchen.',
     actions: 'Aktionen',
+    haSwitch: 'An Home Assistant melden',
+    haOff: 'Home Assistant ist in Admin ausgeschaltet.',
   },
   invite: {
     pageTitle: 'Einladung',

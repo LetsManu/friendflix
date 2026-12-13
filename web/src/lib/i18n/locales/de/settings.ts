@@ -5,7 +5,7 @@ export default {
   intro: 'Hier stellst du FriendFlix ein, ohne die .env zu bearbeiten. Werte aus der Umgebung haben Vorrang und lassen sich hier nur übernehmen.',
   loadFailed: 'Einstellungen konnten nicht geladen werden.',
   groups: {
-    general: 'Allgemein', signin: 'Anmeldung', media: 'Mediaserver', requests: 'Anfragen', notifications: 'Benachrichtigungen', push: 'Push-Mitteilungen', mail: 'E-Mail',
+    general: 'Allgemein', signin: 'Anmeldung', media: 'Mediaserver', requests: 'Anfragen', notifications: 'Benachrichtigungen', push: 'Push-Mitteilungen', mail: 'E-Mail', homeassistant: 'Home Assistant',
     sources: 'Datenquellen', downloads: 'Downloads', playback: 'Wiedergabe', livetv: 'Live-TV', recommendations: 'Empfehlungen', updates: 'Updates', health: 'Systemzustand', sessions: 'Sitzungen', server: 'Server',
   },
   /** a group's note under its title (Admin → Settings) */
@@ -68,7 +68,7 @@ export default {
     no_user: 'Ein Passwort ohne Benutzername wird nicht gesendet. Trag den Benutzernamen ein oder lösch das Passwort.',
   },
   /** a probe text of one group that replaces the shared one (`probe.<code>`): the mail login is no key or token */
-  probeGroup: { mail: { unauthorized: 'Der Mailserver hat die Anmeldung abgelehnt – Benutzername und Passwort prüfen (bei vielen Anbietern ein eigenes App-Passwort).' } },
+  probeGroup: { mail: { unauthorized: 'Der Mailserver hat die Anmeldung abgelehnt – Benutzername und Passwort prüfen (bei vielen Anbietern ein eigenes App-Passwort).' }, homeassistant: { unauthorized: 'Der MQTT-Broker hat die Anmeldung abgelehnt – Benutzername und Passwort prüfen.' } },
   errors: {
     invalid: 'Ungültiger Wert.',
     invalid_url: 'Bitte eine Adresse mit http:// oder https:// eingeben, ohne Benutzername und Passwort.',
@@ -152,6 +152,14 @@ export default {
     MAIL_SMTP_USER: { label: 'Benutzername' },
     MAIL_SMTP_PASSWORD: { label: 'Passwort', help: 'Bei vielen Anbietern ein eigenes App-Passwort.' },
     MAIL_FROM: { label: 'Absenderadresse', help: 'Von dieser Adresse sendet {app}. Als Name steht der Name aus Branding davor.' },
+    HA_ENABLED: { label: 'Home Assistant verbinden', help: '{app} meldet Wiedergabe und Serverwerte nur lesend per MQTT an Home Assistant.' },
+    HA_MQTT_HOST: { label: 'Broker-Adresse', help: 'Hostname oder IP-Adresse des MQTT-Brokers, ohne Schema und Port, z. B. mqtt.example.com.' },
+    HA_MQTT_PORT: { label: 'Port', help: 'Leer: 1883, mit TLS 8883.' },
+    HA_MQTT_TLS: { label: 'TLS', help: 'Verschlüsselte Verbindung zum Broker.' },
+    HA_MQTT_USER: { label: 'Benutzer' },
+    HA_MQTT_PASSWORD: { label: 'Passwort' },
+    HA_DISCOVERY_PREFIX: { label: 'Discovery-Präfix', help: 'Nur ändern, wenn du es in Home Assistant auch geändert hast. Standard: homeassistant.' },
+    HA_KIDS: { label: 'Kinderprofile melden', help: 'Wiedergabe von Kinderprofilen erscheint dann mit Titel in Home Assistant.' },
     TMDB_API_KEY: { label: 'TMDB-API-Schlüssel', help: 'Optional: Besetzung, Bilder und Infos von TMDB auf den Detailseiten.' },
     OMDB_API_KEY: { label: 'OMDb-API-Schlüssel', help: 'Optional: Bewertungen von OMDb auf den Detailseiten.' },
     DOWNLOADS_ENABLED: { label: 'Downloads erlauben', help: 'Titel zum Offline-Ansehen herunterladen (je nach Rolle).' },
@@ -289,5 +297,13 @@ export default {
         failed: 'Die Übertragung ließ sich nicht starten. Versuch es gleich noch einmal.',
       },
     },
+  },
+  /** Admin → Einstellungen → Home Assistant: the connection's status line (state, error code, since when) */
+  homeassistant: {
+    label: 'Verbindung zu Home Assistant',
+    state: { connected: 'Verbunden', connecting: 'Verbinde …', off: 'Aus', error: 'Fehler: {reason}' },
+    error: { unreachable: 'Broker nicht erreichbar', unauthorized: 'Anmeldung abgelehnt', invalid: 'TLS-Fehler', timeout: 'Zeitüberschreitung', unexpected: 'Unerwarteter Fehler' },
+    since: 'seit {when}',
+    statusFailed: 'Der Status ließ sich nicht laden.',
   },
 } as const;

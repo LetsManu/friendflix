@@ -4,7 +4,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { CastUnpinnedError, AIRPLAY_PIN2_WINDOW_MS, CAST_IDLE_TTL, castKeyTtl, castLookup, castNextTtlSeconds, createCast, hashToken, NEXT_OVERLAP_MS } from '../src/cast.js';
 import { revokeSessions } from '../src/devices.js';
 import { countLive, DRAIN_MS, getLive, setLive } from '../src/live.js';
-import { cfg, makeEnv, type TestEnv } from './helpers.js';
+import { encrypt, keyFromBase64 } from '../src/crypto.js';
+import { cfg, ENC_KEY, makeEnv, type TestEnv } from './helpers.js';
 
 const ID = 'a'.repeat(32);
 const MS = 'b'.repeat(32);
@@ -428,6 +429,29 @@ describe('cast token hardening', () => {
     const l = (await getLive(env.ctx, me, 'ps-12345678'))!;
     expect(l.positionTicks).toBe(5);
     expect(l.updatedAt).toBeGreaterThan(1);
+  });
+
+  it('a kids profile\'s cast token writes its live record marked kids from the first fetch (Home Assistant withholds it)', async () => {
+    const me = (await call(admin, 'GET', '/api/me')).json().id as string;
+    for (const p of ['cast:', 'castidx:', 'castpin:', `play:${me}:`, `serve:${me}:`]) for (const k of await env.kv.keys(p)) await env.kv.del(k);
+    const kid = (await env.pool.query<{ id: string }>(
+      "insert into profiles(id, user_id, name, is_owner, kids, jellyfin_user_id, jellyfin_username, jellyfin_pw_enc) values (gen_random_uuid(), $1, 'Kind Cast', false, true, $2, 'kind-cast', $3) returning id",
+      [me, 'd4'.repeat(16), encrypt(keyFromBase64(ENC_KEY), 'pw')])).rows[0]!.id;
+    try {
+      const devId = (await env.pool.query<{ device_id: string }>('select device_id from devices where user_id = $1 and approved limit 1', [me])).rows[0]!.device_id;
+      const kidCast = await createCast(env.ctx, { userId: me, profileId: kid, deviceId: devId, itemId: ID, mediaSourceId: MS, playSessionId: 'ps-cast-kids-01', maxBitrate: 4_000_000, via: 'airplay' }, 600);
+      expect((await authz({ ct: kidCast.ct, client: '198.51.100.81' })).statusCode).toBe(200);
+      expect(await getLive(env.ctx, me, 'ps-cast-kids-01')).toMatchObject({ kids: true, via: 'airplay', profileName: 'Kind Cast' });
+      // a grown-up's token: no mark, the hand-off defaults to Chromecast
+      const own = await createCast(env.ctx, { userId: me, profileId: me, deviceId: devId, itemId: ID, mediaSourceId: MS, playSessionId: 'ps-cast-adult-01', maxBitrate: 4_000_000 }, 600);
+      expect((await authz({ ct: own.ct, client: '198.51.100.82' })).statusCode).toBe(200);
+      const adult = (await getLive(env.ctx, me, 'ps-cast-adult-01'))!;
+      expect(adult).toMatchObject({ via: 'chromecast' });
+      expect(adult).not.toHaveProperty('kids');
+    } finally {
+      for (const p of ['cast:', 'castidx:', 'castpin:', `play:${me}:`, `serve:${me}:`]) for (const k of await env.kv.keys(p)) await env.kv.del(k);
+      await env.pool.query('delete from profiles where id = $1', [kid]);
+    }
   });
 });
 

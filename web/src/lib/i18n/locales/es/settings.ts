@@ -7,7 +7,7 @@ const settings: Translation<typeof de> = {
   intro: 'Configura FriendFlix aquí sin editar el archivo .env. Los valores del entorno tienen prioridad y aquí solo se pueden trasladar.',
   loadFailed: 'No se pudieron cargar los ajustes.',
   groups: {
-    general: 'General', signin: 'Inicio de sesión', media: 'Servidor multimedia', requests: 'Peticiones', notifications: 'Notificaciones', push: 'Notificaciones push', mail: 'Correo electrónico',
+    general: 'General', signin: 'Inicio de sesión', media: 'Servidor multimedia', requests: 'Peticiones', notifications: 'Notificaciones', push: 'Notificaciones push', mail: 'Correo electrónico', homeassistant: 'Home Assistant',
     sources: 'Fuentes de datos', downloads: 'Descargas', playback: 'Reproducción', livetv: 'TV en directo', recommendations: 'Recomendaciones', updates: 'Actualizaciones', health: 'Estado del sistema', sessions: 'Sesiones', server: 'Servidor',
   },
   /** a group's note under its title (Admin → Settings) */
@@ -74,7 +74,7 @@ const settings: Translation<typeof de> = {
     no_user: 'Una contraseña sin nombre de usuario no se envía. Escribe el nombre de usuario o borra la contraseña.',
   },
   /** a probe text of one group that replaces the shared one (`probe.<code>`): the mail login is no key or token */
-  probeGroup: { mail: { unauthorized: 'El servidor de correo rechazó el inicio de sesión: comprueba el usuario y la contraseña (en muchos proveedores, una contraseña de aplicación propia).' } },
+  probeGroup: { mail: { unauthorized: 'El servidor de correo rechazó el inicio de sesión: comprueba el usuario y la contraseña (en muchos proveedores, una contraseña de aplicación propia).' }, homeassistant: { unauthorized: 'El broker MQTT rechazó el inicio de sesión: comprueba usuario y contraseña.' } },
   errors: {
     invalid: 'Valor no válido.',
     invalid_url: 'Introduce una dirección que empiece por http:// o https://, sin usuario ni contraseña.',
@@ -158,6 +158,14 @@ const settings: Translation<typeof de> = {
     MAIL_SMTP_USER: { label: 'Nombre de usuario' },
     MAIL_SMTP_PASSWORD: { label: 'Contraseña', help: 'En muchos proveedores, una contraseña de aplicación propia.' },
     MAIL_FROM: { label: 'Dirección del remitente', help: '{app} envía desde esta dirección. Delante va el nombre de Branding.' },
+    HA_ENABLED: { label: 'Conectar Home Assistant', help: '{app} envía la reproducción y valores del servidor a Home Assistant por MQTT, solo lectura.' },
+    HA_MQTT_HOST: { label: 'Dirección del broker', help: 'Nombre de host o dirección IP del broker MQTT, sin esquema ni puerto, p. ej. mqtt.example.com.' },
+    HA_MQTT_PORT: { label: 'Puerto', help: 'Vacío: 1883, con TLS 8883.' },
+    HA_MQTT_TLS: { label: 'TLS', help: 'Conexión cifrada con el broker.' },
+    HA_MQTT_USER: { label: 'Usuario' },
+    HA_MQTT_PASSWORD: { label: 'Contraseña' },
+    HA_DISCOVERY_PREFIX: { label: 'Prefijo de descubrimiento', help: 'Cámbialo solo si también lo cambiaste en Home Assistant. Por defecto: homeassistant.' },
+    HA_KIDS: { label: 'Notificar perfiles infantiles', help: 'La reproducción de perfiles infantiles aparece entonces en Home Assistant con su título.' },
     TMDB_API_KEY: { label: 'Clave de API de TMDB', help: 'Opcional: reparto, imágenes e información de TMDB en las páginas de detalle.' },
     OMDB_API_KEY: { label: 'Clave de API de OMDb', help: 'Opcional: valoraciones de OMDb en las páginas de detalle.' },
     DOWNLOADS_ENABLED: { label: 'Permitir descargas', help: 'Descargar títulos para verlos sin conexión (según el rol).' },
@@ -292,6 +300,13 @@ const settings: Translation<typeof de> = {
         failed: 'No se pudo iniciar la transferencia. Vuelve a intentarlo en un momento.',
       },
     },
+  },
+  homeassistant: {
+    label: 'Conexión con Home Assistant',
+    state: { connected: 'Conectado', connecting: 'Conectando …', off: 'Desactivado', error: 'Error: {reason}' },
+    error: { unreachable: 'Broker inaccesible', unauthorized: 'Inicio de sesión rechazado', invalid: 'Error de TLS', timeout: 'Tiempo de espera agotado', unexpected: 'Error inesperado' },
+    since: 'desde {when}',
+    statusFailed: 'No se pudo cargar el estado.',
   },
 };
 export default settings;

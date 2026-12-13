@@ -70,3 +70,6 @@ Set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (both required; `VAPID_SUBJECT` o
 - The portal must be served over HTTPS. On iOS (16.4+) the site has to be installed first (Share -> "Zum Home-Bildschirm").
 - The backend only posts to the browsers' push services (FCM, Mozilla, Windows, Apple); other endpoints are rejected. Outbound HTTPS to those hosts must be allowed.
 - Subscriptions are removed automatically when the push service reports them gone (404/410), after a device or session revoke, or after repeated failures for over 7 days.
+
+## Home Assistant (MQTT)
+FriendFlix can report playback per device and a few server facts to Home Assistant over MQTT, read-only, with auto-discovery (*Admin → Settings → Notifications → Home Assistant*: broker, discovery prefix, kids profiles; each person switches on their own devices). Entities, topics, the example automation (dim the lights when a film starts) and what gets removed when: [homeassistant.md](homeassistant.md).

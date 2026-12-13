@@ -173,6 +173,18 @@ export const configSchema = z.object({
   MAIL_SMTP_PASSWORD: opt,
   /** the sender address; the display name comes from Branding */
   MAIL_FROM: z.preprocess(emptyAsUnset, mailAddressSchema.optional()),
+  /**
+   * Home Assistant over MQTT (homeassistant/): read-only playback and server facts with auto-discovery. Configured once enabled and a
+   * broker host is set. The port defaults to 1883 (8883 with TLS); HA_KIDS lets kids-profile playback show up.
+   */
+  HA_ENABLED: z.enum(['true', 'false']).default('false'),
+  HA_MQTT_HOST: optionalHost(),
+  HA_MQTT_PORT: z.preprocess(emptyAsUnset, z.coerce.number().int().min(1).max(65535).optional()),
+  HA_MQTT_TLS: z.enum(['true', 'false']).default('false'),
+  HA_MQTT_USER: opt,
+  HA_MQTT_PASSWORD: opt,
+  HA_DISCOVERY_PREFIX: z.preprocess(emptyAsUnset, z.string().regex(/^[a-z0-9_-]{1,64}$/).default('homeassistant')),
+  HA_KIDS: z.enum(['true', 'false']).default('false'),
   /** Chromecast sender support (needs a PUBLIC_URL with a valid https certificate) */
   CAST_ENABLED: z.enum(['true', 'false']).default('true'),
   /**

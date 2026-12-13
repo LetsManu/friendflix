@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Manuel Weißböck
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { bus, type BusEvents } from '../src/bus.js';
 import { portalStatus, SeerrClient, upstreamLanguage } from '../src/seerr/client.js';
 import { LANGUAGES } from '../src/i18n.js';
 import { cfg, makeEnv, type TestEnv } from './helpers.js';
@@ -112,8 +113,13 @@ describe('seerr integration', () => {
     const payload = { notification_type: 'MEDIA_AVAILABLE', subject: 'Dunmoor (2021)', media: { media_type: 'movie', tmdbId: '900001' }, request: { request_id: '42' } };
     expect((await env.app.inject({ method: 'POST', url: '/internal/webhook/seerr', payload })).statusCode).toBe(403);
     sent.length = 0;
+    const ha: BusEvents['ha.event'][0][] = [];
+    const onHa = (e: BusEvents['ha.event'][0]) => { ha.push(e); };
+    bus.onT('ha.event', onHa);
     const ok = await env.app.inject({ method: 'POST', url: '/internal/webhook/seerr', headers: { authorization: cfg.WEBHOOK_SECRET }, payload });
+    bus.off('ha.event', onHa as (...a: unknown[]) => void);
     expect(ok.statusCode).toBe(200);
+    expect(ha).toEqual([{ type: 'request_available', title: 'Dunmoor (2021)', mediaType: 'movie' }]); // once, title only, no user
     expect(sent.map((s) => s.url).sort()).toEqual(['https://discord.example.com/hook', 'https://ntfy.example.com/ff']);
     // the documented path /internal/webhook/requests runs the same handler (old path above keeps working)
     expect((await env.app.inject({ method: 'POST', url: '/internal/webhook/requests', payload })).statusCode).toBe(403);
@@ -123,6 +129,16 @@ describe('seerr integration', () => {
     expect(n.some((x: any) => x.kind === 'available' && x.title.includes('Dunmoor'))).toBe(true);
     await call('POST', '/api/notifications/read');
     expect((await call('GET', '/api/notifications')).json().notifications.filter((x: any) => x.kind === 'available')[0].read).toBe(true);
+  });
+  it('an available webhook that names no title sends the Home Assistant event with the fallback title, never an empty one', async () => {
+    const ha: BusEvents['ha.event'][0][] = [];
+    const onHa = (e: BusEvents['ha.event'][0]) => { ha.push(e); };
+    bus.onT('ha.event', onHa);
+    try {
+      const payload = { notification_type: 'MEDIA_AVAILABLE', media: { media_type: 'tv', tmdbId: '900077' }, request: { request_id: '977' } };
+      expect((await env.app.inject({ method: 'POST', url: '/internal/webhook/requests', headers: { 'x-webhook-secret': cfg.WEBHOOK_SECRET }, payload })).statusCode).toBe(200);
+    } finally { bus.off('ha.event', onHa as (...a: unknown[]) => void); }
+    expect(ha).toEqual([{ type: 'request_available', title: 'Titel', mediaType: 'tv' }]);
   });
   // Mail stage B, Task 3: the requester's own "available" notice is also a mail (type `available`); the broadcast is not.
   it('available webhook mails the requester once', async () => {

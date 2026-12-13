@@ -7,7 +7,7 @@ const settings: Translation<typeof de> = {
   intro: 'FriendFlix’i .env dosyasını düzenlemeden burada ayarla. Ortamdan gelen değerler önceliklidir ve burada yalnızca taşınabilir.',
   loadFailed: 'Ayarlar yüklenemedi.',
   groups: {
-    general: 'Genel', signin: 'Oturum açma', media: 'Medya sunucusu', requests: 'İstekler', notifications: 'Bildirimler', push: 'Anlık bildirimler', mail: 'E-posta',
+    general: 'Genel', signin: 'Oturum açma', media: 'Medya sunucusu', requests: 'İstekler', notifications: 'Bildirimler', push: 'Anlık bildirimler', mail: 'E-posta', homeassistant: 'Home Assistant',
     sources: 'Veri kaynakları', downloads: 'İndirmeler', playback: 'Oynatma', livetv: 'Canlı TV', recommendations: 'Öneriler', updates: 'Güncellemeler', health: 'Sistem durumu', sessions: 'Oturumlar', server: 'Sunucu',
   },
   /** a group's note under its title (Admin → Settings) */
@@ -73,7 +73,7 @@ const settings: Translation<typeof de> = {
     no_user: 'Kullanıcı adı olmayan bir parola gönderilmez. Kullanıcı adını gir ya da parolayı sil.',
   },
   /** a probe text of one group that replaces the shared one (`probe.<code>`): the mail login is no key or token */
-  probeGroup: { mail: { unauthorized: 'E-posta sunucusu oturum açmayı reddetti – kullanıcı adını ve parolayı kontrol et (birçok sağlayıcıda ayrı bir uygulama parolası).' } },
+  probeGroup: { mail: { unauthorized: 'E-posta sunucusu oturum açmayı reddetti – kullanıcı adını ve parolayı kontrol et (birçok sağlayıcıda ayrı bir uygulama parolası).' }, homeassistant: { unauthorized: 'MQTT aracısı girişi reddetti – kullanıcı adını ve parolayı kontrol et.' } },
   errors: {
     invalid: 'Geçersiz değer.',
     invalid_url: 'Lütfen http:// veya https:// ile başlayan, kullanıcı adı ve parola içermeyen bir adres gir.',
@@ -157,6 +157,14 @@ const settings: Translation<typeof de> = {
     MAIL_SMTP_USER: { label: 'Kullanıcı adı' },
     MAIL_SMTP_PASSWORD: { label: 'Parola', help: 'Birçok sağlayıcıda ayrı bir uygulama parolası.' },
     MAIL_FROM: { label: 'Gönderen adresi', help: '{app} bu adresten gönderir. Önünde Markalama’daki ad yer alır.' },
+    HA_ENABLED: { label: 'Home Assistant’a bağlan', help: '{app}, oynatmayı ve sunucu değerlerini MQTT ile Home Assistant’a yalnızca okunur olarak bildirir.' },
+    HA_MQTT_HOST: { label: 'Aracı adresi', help: 'MQTT aracısının ana makine adı veya IP adresi, şema ve port olmadan, örn. mqtt.example.com.' },
+    HA_MQTT_PORT: { label: 'Port', help: 'Boş: 1883, TLS ile 8883.' },
+    HA_MQTT_TLS: { label: 'TLS', help: 'Aracıya şifreli bağlantı.' },
+    HA_MQTT_USER: { label: 'Kullanıcı' },
+    HA_MQTT_PASSWORD: { label: 'Parola' },
+    HA_DISCOVERY_PREFIX: { label: 'Discovery öneki', help: 'Yalnızca Home Assistant’ta da değiştirdiysen değiştir. Varsayılan: homeassistant.' },
+    HA_KIDS: { label: 'Çocuk profillerini bildir', help: 'Çocuk profillerinin oynatması o zaman başlığıyla Home Assistant’ta görünür.' },
     TMDB_API_KEY: { label: 'TMDB API anahtarı', help: 'İsteğe bağlı: ayrıntı sayfalarında TMDB’den oyuncular, görseller ve bilgiler.' },
     OMDB_API_KEY: { label: 'OMDb API anahtarı', help: 'İsteğe bağlı: ayrıntı sayfalarında OMDb puanları.' },
     DOWNLOADS_ENABLED: { label: 'İndirmelere izin ver', help: 'Yapımları çevrimdışı izlemek için indirme (role göre).' },
@@ -291,6 +299,13 @@ const settings: Translation<typeof de> = {
         failed: 'Aktarım başlatılamadı. Birazdan yeniden dene.',
       },
     },
+  },
+  homeassistant: {
+    label: 'Home Assistant bağlantısı',
+    state: { connected: 'Bağlı', connecting: 'Bağlanıyor …', off: 'Kapalı', error: 'Hata: {reason}' },
+    error: { unreachable: 'Broker’a ulaşılamıyor', unauthorized: 'Oturum açma reddedildi', invalid: 'TLS hatası', timeout: 'Zaman aşımı', unexpected: 'Beklenmeyen hata' },
+    since: '{when} itibarıyla',
+    statusFailed: 'Durum yüklenemedi.',
   },
 };
 export default settings;

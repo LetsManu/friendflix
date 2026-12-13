@@ -21,12 +21,12 @@ const def = (key: string) => {
 describe('key classification', () => {
   it('every key of the config schema is in exactly one of SETTINGS, ENV_ONLY_KEYS, BOOTSTRAP_KEYS, BUILD_KEYS', () => {
     const keys = Object.keys(configSchema.shape);
-    expect(keys).toHaveLength(130); // + the six MAIL_*, + the eight LIVETV_RECORD_* (Phase 3), + DB_CONNECT/STATEMENT/IDLE_TX/LONG_STATEMENT_TIMEOUT_MS, + LIVETV_DVR_MINUTES, LIVETV_MAX_BITRATE, + LIVETV_ENCODER, LIVETV_SRT_HOST, + LIVETV_OFFER_HIDDEN, LIVETV_WANTED, + HEVC_STREAMS, SURROUND_AUDIO, PLEX_URL, PLEX_TOKEN, CAST_RECEIVER_APP_ID, UPLOAD_MBPS, CAST_AIRPLAY_CONTINUOUS, CONVERSION_SLOTS, CONVERSION_PRIORITY
+    expect(keys).toHaveLength(138); // + the eight HA_*, + the six MAIL_*, + the eight LIVETV_RECORD_* (Phase 3), + DB_CONNECT/STATEMENT/IDLE_TX/LONG_STATEMENT_TIMEOUT_MS, + LIVETV_DVR_MINUTES, LIVETV_MAX_BITRATE, + LIVETV_ENCODER, LIVETV_SRT_HOST, + LIVETV_OFFER_HIDDEN, LIVETV_WANTED, + HEVC_STREAMS, SURROUND_AUDIO, PLEX_URL, PLEX_TOKEN, CAST_RECEIVER_APP_ID, UPLOAD_MBPS, CAST_AIRPLAY_CONTINUOUS, CONVERSION_SLOTS, CONVERSION_PRIORITY
     const classes = [SETTINGS.map((s) => s.key), ENV_ONLY_KEYS, BOOTSTRAP_KEYS, BUILD_KEYS];
     for (const k of keys) expect(classes.filter((c) => c.includes(k)), k).toHaveLength(1);
     expect(classes.flat().sort()).toEqual([...keys].sort()); // nothing outside the schema, no duplicates
-    expect([BOOTSTRAP_KEYS.length, ENV_ONLY_KEYS.length, BUILD_KEYS.length, SETTINGS.length]).toEqual([4, 27, 5, 94]); // + the six MAIL_*, + the eight LIVETV_RECORD_*, + DB_*_TIMEOUT_MS (4 env-only), + LIVETV_DVR_MINUTES, LIVETV_MAX_BITRATE, + LIVETV_ENCODER, LIVETV_SRT_HOST, + LIVETV_OFFER_HIDDEN, LIVETV_WANTED, + HEVC_STREAMS, SURROUND_AUDIO, PLEX_URL, PLEX_TOKEN, CAST_RECEIVER_APP_ID, UPLOAD_MBPS, CAST_AIRPLAY_CONTINUOUS, CONVERSION_SLOTS, CONVERSION_PRIORITY
-    expect(SETTINGS.filter((s) => s.visible !== false)).toHaveLength(93);
+    expect([BOOTSTRAP_KEYS.length, ENV_ONLY_KEYS.length, BUILD_KEYS.length, SETTINGS.length]).toEqual([4, 27, 5, 102]); // + the eight HA_*, + the six MAIL_*, + the eight LIVETV_RECORD_*, + DB_*_TIMEOUT_MS (4 env-only), + LIVETV_DVR_MINUTES, LIVETV_MAX_BITRATE, + LIVETV_ENCODER, LIVETV_SRT_HOST, + LIVETV_OFFER_HIDDEN, LIVETV_WANTED, + HEVC_STREAMS, SURROUND_AUDIO, PLEX_URL, PLEX_TOKEN, CAST_RECEIVER_APP_ID, UPLOAD_MBPS, CAST_AIRPLAY_CONTINUOUS, CONVERSION_SLOTS, CONVERSION_PRIORITY
+    expect(SETTINGS.filter((s) => s.visible !== false)).toHaveLength(101);
     expect(SETTINGS.filter((s) => s.visible === false).map((s) => s.key)).toEqual(['LIVETV_WANTED']);
   });
   it('each setting parses with the config schema field of the same key', () => {
@@ -46,7 +46,7 @@ describe('key classification', () => {
   });
   it('secrets and last4 hints', () => {
     expect(SETTINGS.filter((s) => s.secret).map((s) => s.key).sort()).toEqual(['OIDC_CLIENT_SECRET', 'JELLYFIN_ADMIN_API_KEY', 'REQUESTS_API_KEY', 'DISCORD_WEBHOOK_URL',
-      'VAPID_PRIVATE_KEY', 'TMDB_API_KEY', 'OMDB_API_KEY', 'AUTHENTIK_API_TOKEN', 'GITHUB_TOKEN', 'PORTAINER_WEBHOOK_URL', 'PORTAINER_API_KEY', 'WEBHOOK_SECRET', 'PLEX_TOKEN', 'MAIL_SMTP_PASSWORD'].sort()); // PLEX_TOKEN, MAIL_SMTP_PASSWORD
+      'VAPID_PRIVATE_KEY', 'TMDB_API_KEY', 'OMDB_API_KEY', 'AUTHENTIK_API_TOKEN', 'GITHUB_TOKEN', 'PORTAINER_WEBHOOK_URL', 'PORTAINER_API_KEY', 'WEBHOOK_SECRET', 'PLEX_TOKEN', 'MAIL_SMTP_PASSWORD', 'HA_MQTT_PASSWORD'].sort()); // PLEX_TOKEN, MAIL_SMTP_PASSWORD, HA_MQTT_PASSWORD
     expect(SETTINGS.filter((s) => s.hint === 'last4').map((s) => s.key).sort()).toEqual(['OMDB_API_KEY', 'TMDB_API_KEY']);
     for (const s of SETTINGS) expect(s.secret === true, s.key).toBe(s.kind === 'secret');
   });

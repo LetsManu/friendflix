@@ -277,6 +277,8 @@ const tr: Translation<typeof de> = {
     nameInvalid: '1 ile 40 karakter girin, kontrol karakteri olmasın.',
     renameFailed: 'Cihaz yeniden adlandırılamadı. Lütfen tekrar deneyin.',
     actions: 'İşlemler',
+    haSwitch: 'Home Assistant’a bildir',
+    haOff: 'Home Assistant, Yönetici bölümünde kapalı.',
   },
   invite: {
     pageTitle: 'Davet',

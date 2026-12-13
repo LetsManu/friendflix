@@ -206,6 +206,14 @@ const de = {
   'mail.invite.expires': 'Die Einladung gilt bis {date}.',
   'mail.invite.button': 'Einladung annehmen',
   'mail.invite.reason': 'Du bekommst diese E-Mail, weil {inviter} dich zu {app} eingeladen hat. Wenn du nicht mitmachen willst, ignoriere sie einfach.',
+  // Home Assistant (MQTT discovery): entity names
+  'ha.playback': 'Wiedergabe',
+  'ha.playbackEvent': 'Wiedergabe-Ereignis',
+  'ha.streams': 'Aktive Streams',
+  'ha.systemcheck': 'Systemcheck',
+  'ha.update': 'Update verfügbar',
+  'ha.recordings': 'Laufende Aufnahmen',
+  'ha.events': 'FriendFlix-Ereignis',
 } satisfies Record<string, Message>;
 
 export type MsgKey = keyof typeof de;
@@ -394,6 +402,13 @@ const en: Catalog = {
   'mail.invite.expires': 'The invitation is valid until {date}.',
   'mail.invite.button': 'Accept invitation',
   'mail.invite.reason': 'You are receiving this e-mail because {inviter} invited you to {app}. If you don’t want to join, just ignore it.',
+  'ha.playback': 'Playback',
+  'ha.playbackEvent': 'Playback event',
+  'ha.streams': 'Active streams',
+  'ha.systemcheck': 'System check',
+  'ha.update': 'Update available',
+  'ha.recordings': 'Recordings in progress',
+  'ha.events': 'FriendFlix event',
 };
 
 const fr: Catalog = {
@@ -579,6 +594,13 @@ const fr: Catalog = {
   'mail.invite.expires': 'L’invitation est valable jusqu’au {date}.',
   'mail.invite.button': 'Accepter l’invitation',
   'mail.invite.reason': 'Vous recevez cet e-mail parce que {inviter} vous invite sur {app}. Si vous ne souhaitez pas participer, ignorez-le simplement.',
+  'ha.playback': 'Lecture',
+  'ha.playbackEvent': 'Événement de lecture',
+  'ha.streams': 'Flux actifs',
+  'ha.systemcheck': 'Vérification du système',
+  'ha.update': 'Mise à jour disponible',
+  'ha.recordings': 'Enregistrements en cours',
+  'ha.events': 'Événement FriendFlix',
 };
 
 const es: Catalog = {
@@ -764,6 +786,13 @@ const es: Catalog = {
   'mail.invite.expires': 'La invitación es válida hasta el {date}.',
   'mail.invite.button': 'Aceptar invitación',
   'mail.invite.reason': 'Recibes este correo porque {inviter} te ha invitado a {app}. Si no quieres unirte, simplemente ignóralo.',
+  'ha.playback': 'Reproducción',
+  'ha.playbackEvent': 'Evento de reproducción',
+  'ha.streams': 'Streams activos',
+  'ha.systemcheck': 'Comprobación del sistema',
+  'ha.update': 'Actualización disponible',
+  'ha.recordings': 'Grabaciones en curso',
+  'ha.events': 'Evento de FriendFlix',
 };
 
 const it: Catalog = {
@@ -949,6 +978,13 @@ const it: Catalog = {
   'mail.invite.expires': 'L’invito è valido fino al {date}.',
   'mail.invite.button': 'Accetta l’invito',
   'mail.invite.reason': 'Ricevi questa e-mail perché {inviter} ti invita su {app}. Se non vuoi partecipare, ignorala semplicemente.',
+  'ha.playback': 'Riproduzione',
+  'ha.playbackEvent': 'Evento di riproduzione',
+  'ha.streams': 'Stream attivi',
+  'ha.systemcheck': 'Controllo del sistema',
+  'ha.update': 'Aggiornamento disponibile',
+  'ha.recordings': 'Registrazioni in corso',
+  'ha.events': 'Evento FriendFlix',
 };
 
 const tr: Catalog = {
@@ -1134,6 +1170,13 @@ const tr: Catalog = {
   'mail.invite.expires': 'Davet {date} tarihine kadar geçerli.',
   'mail.invite.button': 'Daveti kabul et',
   'mail.invite.reason': 'Bu e-postayı, {inviter} seni {app} uygulamasına davet ettiği için alıyorsun. Katılmak istemiyorsan e-postayı görmezden gelebilirsin.',
+  'ha.playback': 'Oynatma',
+  'ha.playbackEvent': 'Oynatma olayı',
+  'ha.streams': 'Etkin yayınlar',
+  'ha.systemcheck': 'Sistem kontrolü',
+  'ha.update': 'Güncelleme mevcut',
+  'ha.recordings': 'Süren kayıtlar',
+  'ha.events': 'FriendFlix olayı',
 };
 
 const pl: Catalog = {
@@ -1329,6 +1372,13 @@ const pl: Catalog = {
   'mail.invite.expires': 'Zaproszenie jest ważne do {date}.',
   'mail.invite.button': 'Przyjmij zaproszenie',
   'mail.invite.reason': 'Otrzymujesz tę wiadomość, bo masz zaproszenie od {inviter} do {app}. Jeśli nie chcesz dołączyć, po prostu ją zignoruj.',
+  'ha.playback': 'Odtwarzanie',
+  'ha.playbackEvent': 'Zdarzenie odtwarzania',
+  'ha.streams': 'Aktywne strumienie',
+  'ha.systemcheck': 'Kontrola systemu',
+  'ha.update': 'Dostępna aktualizacja',
+  'ha.recordings': 'Trwające nagrania',
+  'ha.events': 'Zdarzenie FriendFlix',
 };
 
 export const CATALOGS = { de: de as Catalog, en, fr, es, it, tr, pl } as const;

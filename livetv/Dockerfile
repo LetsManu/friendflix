@@ -57,10 +57,12 @@ COPY --from=jellyfin-key /jellyfin.gpg /etc/apt/keyrings/jellyfin.gpg
 # libstdc++6 and libatomic1: the node binary links them; libsrt1.5-openssl: srtgate links it. Package lists and caches are dropped.
 # Security fixes the digest-pinned base does not have yet are taken from bookworm-security by naming the installed package (apt
 # upgrades it to the fixed version; a no-op once the base ships it, then remove it here): zlib1g (CVE-2026-85091), libzstd1
-# (CVE-2026-124851), libpam0g, libpam-modules, libpam-modules-bin, libpam-runtime (CVE-2025-6020).
+# (CVE-2026-124851), libpam0g, libpam-modules, libpam-modules-bin, libpam-runtime (CVE-2025-6020), libc6, libc-bin
+# (CVE-2026-136270), util-linux, util-linux-extra, mount, bsdutils, libblkid1, libmount1, libsmartcols1, libuuid1 (CVE-2026-53613).
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates libstdc++6 libatomic1 libsrt1.5-openssl \
      zlib1g libzstd1 libpam0g libpam-modules libpam-modules-bin libpam-runtime \
+     libc6 libc-bin util-linux util-linux-extra mount bsdutils libblkid1 libmount1 libsmartcols1 libuuid1 \
   && echo 'deb [arch=amd64,arm64 signed-by=/etc/apt/keyrings/jellyfin.gpg] https://repo.jellyfin.org/debian bookworm main' > /etc/apt/sources.list.d/jellyfin.list \
   && apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends jellyfin-ffmpeg7 \
