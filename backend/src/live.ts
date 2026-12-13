@@ -9,6 +9,8 @@ export interface Live {
   userName: string;
   /** active profile of the account (the stream limit counts per account, this is display only) */
   profileName?: string;
+  /** the active profile is a kids profile (Home Assistant publisher withholds titles); absent = not kids */
+  kids?: boolean;
   itemId: string;
   title: string;
   seriesName?: string;

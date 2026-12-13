@@ -1416,6 +1416,10 @@ export const MIGRATIONS: string[] = [
     check (move is null or move->>'phase' in ('copying','nfo','verify','switch','requests','done','failed'));
   alter table media_managed add column if not exists requests_prev jsonb;
   `,
+  // 63: Home Assistant (docs/superpowers/specs/2026-12-13-homeassistant-design.md): the device opt-in (read by the MQTT publisher). Rerunnable.
+  `
+  alter table devices add column if not exists ha boolean not null default false;
+  `,
 ];
 
 export async function migrate(pool: pg.Pool): Promise<void> {

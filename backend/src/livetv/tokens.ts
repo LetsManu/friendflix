@@ -104,7 +104,7 @@ const kindOf = (r: Pick<LiveTokenRec, 'kind'>): 'live' | 'rec' => (r.kind === 'r
 const viaClass = (via: LiveTokenRec['via']): 'cast' | 'local' => (via === 'chromecast' ? 'cast' : 'local');
 
 /** token hash -> the owner's display names while account, role, profile, device and the channel right hold (null = refused) */
-const rightsMemo = new Map<string, { exp: number; v: { userName: string; profileName: string } | null }>();
+const rightsMemo = new Map<string, { exp: number; v: { userName: string; profileName: string; kids: boolean } | null }>();
 
 /**
  * Mints a live token (32 random bytes, base64url). The same device's earlier tokens of the same slot are revoked (a channel switch;
@@ -302,10 +302,10 @@ async function channelPresent(ctx: Ctx, channelId: string): Promise<boolean> {
   return r.rows.length > 0;
 }
 
-async function rightsOf(ctx: Ctx, hash: string, rec: StoredRec): Promise<{ userName: string; profileName: string } | null> {
+async function rightsOf(ctx: Ctx, hash: string, rec: StoredRec): Promise<{ userName: string; profileName: string; kids: boolean } | null> {
   const hit = rightsMemo.get(hash);
   if (hit && hit.exp > Date.now()) return hit.v;
-  let v: { userName: string; profileName: string } | null = null;
+  let v: { userName: string; profileName: string; kids: boolean } | null = null;
   const user = await getUserById(ctx, rec.userId);
   const role = user && !user.disabled ? await effectiveRole(ctx, user.role) : undefined;
   const prof = user && role ? await getProfile(ctx, user.id, rec.profileId) : null;
@@ -318,7 +318,7 @@ async function rightsOf(ctx: Ctx, hash: string, rec: StoredRec): Promise<{ userN
       : rec.test
         ? user.role === 'admin' && (await channelPresent(ctx, rec.channelId))
         : await channelAllowed(ctx, who, profile, rec.channelId);
-    if (ok) v = { userName: user.name, profileName: prof.name };
+    if (ok) v = { userName: user.name, profileName: prof.name, kids: prof.kids };
   }
   rightsMemo.set(hash, { exp: Date.now() + LIVE_RIGHTS_MEMO_MS, v });
   if (rightsMemo.size > 5000) rightsMemo.clear();
@@ -351,7 +351,7 @@ export async function resolveLiveToken(
 }
 
 /** sliding refresh + viewer key + live record (replace only: a token revoked in between is never resurrected) */
-async function touch(ctx: Ctx, hash: string, rec: StoredRec, owner: { userName: string; profileName: string }, bitrate: number | null) {
+async function touch(ctx: Ctx, hash: string, rec: StoredRec, owner: { userName: string; profileName: string; kids: boolean }, bitrate: number | null) {
   const now = Date.now();
   const ttl = keyTtl(rec.exp, now);
   if (ttl <= 0 || !(await ctx.kv.replace(dataKey(hash), JSON.stringify({ ...rec, seen: now } satisfies StoredRec), ttl))) return;
@@ -361,7 +361,7 @@ async function touch(ctx: Ctx, hash: string, rec: StoredRec, owner: { userName: 
   await setLive(ctx, cur
     ? { ...cur, updatedAt: now, ...(bitrate !== null ? { bitrate } : {}) }
     : {
-      userId: rec.userId, userName: owner.userName, profileName: owner.profileName, itemId: kindOf(rec) === 'rec' ? `rec:${rec.recordingId}` : `ch:${rec.channelId}`, title: rec.channelName,
+      userId: rec.userId, userName: owner.userName, profileName: owner.profileName, kids: owner.kids || undefined, itemId: kindOf(rec) === 'rec' ? `rec:${rec.recordingId}` : `ch:${rec.channelId}`, title: rec.channelName,
       positionTicks: 0, isPaused: false, playSessionId: ps, updatedAt: now, source: 'livetv', deviceId: rec.deviceId, remote: rec.remote,
       ...(bitrate !== null ? { bitrate } : {}),
     });

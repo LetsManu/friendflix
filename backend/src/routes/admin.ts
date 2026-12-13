@@ -474,8 +474,8 @@ export function adminRoutes(app: FastifyInstance, ctx: Ctx) {
     return { revoked: n };
   });
   app.get('/api/devices', { preHandler: requireGrownUp(ctx, { allowPendingDevice: true, allowNoProfile: true }) }, async (req) => {
-    const r = await ctx.db.query('select device_id, label, name, client, approved, created_at, last_seen from devices where user_id=$1 order by created_at', [req.user!.id]);
-    return { devices: r.rows.map(({ client, ...d }) => ({ ...d, kind: client ?? null, id: d.device_id, current: d.device_id === req.session!.deviceId })) };
+    const r = await ctx.db.query('select device_id, label, name, client, approved, ha, created_at, last_seen from devices where user_id=$1 order by created_at', [req.user!.id]);
+    return { haEnabled: ctx.cfg.HA_ENABLED === 'true', devices: r.rows.map(({ client, ...d }) => ({ ...d, kind: client ?? null, id: d.device_id, current: d.device_id === req.session!.deviceId })) };
   });
   // the user's own name for one of their devices (null or blank = back to the automatic name); never in the audit meta
   app.patch('/api/devices/:id', { preHandler: requireGrownUp(ctx), config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
@@ -487,6 +487,16 @@ export function adminRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!r.rowCount) return reply.code(404).send({ error: 'not_found' });
     await audit(ctx, req.user!.id, 'device.rename', req.user!.id);
     return { ok: true, name: n.name };
+  });
+  // Home Assistant opt-in of one own device (the MQTT publisher only publishes opted-in devices)
+  app.put('/api/devices/:id/ha', { preHandler: requireGrownUp(ctx), config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const id = z.string().min(10).max(80).parse((req.params as { id: string }).id);
+    const b = z.object({ on: z.boolean() }).parse(req.body);
+    if (b.on && ctx.cfg.HA_ENABLED !== 'true') return reply.code(409).send({ error: 'ha_off' });
+    const r = await ctx.db.query('update devices set ha=$3 where user_id=$1 and device_id=$2', [req.user!.id, id, b.on]);
+    if (!r.rowCount) return reply.code(404).send({ error: 'not_found' });
+    await audit(ctx, req.user!.id, 'device.ha', req.user!.id, { on: b.on });
+    return { ok: true, ha: b.on };
   });
   app.post('/api/devices/:id/approve', { preHandler: requireOwner(ctx) }, async (req, reply) => {
     const id = z.string().min(10).max(80).parse((req.params as { id: string }).id);
