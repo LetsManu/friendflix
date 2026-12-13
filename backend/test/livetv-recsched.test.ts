@@ -7,6 +7,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { bus, type BusEvents } from '../src/bus.js';
 import { __resetConvMemo, admitConversion, countConversions, dropConvGrant } from '../src/convbudget.js';
 import { encrypt, keyFromBase64 } from '../src/crypto.js';
 import { listErrors } from '../src/errorlog.js';
@@ -137,7 +138,10 @@ beforeAll(async () => {
   await env.pool.query(`insert into role_settings(role, perms) values ('family', '{"liveRecord": true}'), ('friend', '{"liveRecord": true}')`);
 });
 afterAll(() => env.close());
+const haEvents: BusEvents['ha.event'][0][] = [];
+bus.onT('ha.event', (e) => { haEvents.push(e); });
 beforeEach(async () => {
+  haEvents.length = 0;
   env.ctx.cfg = { ...cfg };
   __resetConvMemo();
   await env.pool.query(`delete from notifications; delete from livetv_recordings; delete from livetv_recording_purges; delete from livetv_recording_rules; delete from livetv_programmes;
@@ -665,6 +669,7 @@ describe('the tick', () => {
     await tick();
     expect((await getRecording(env.ctx, a))!.state).toBe('done');
     expect((await listEvents(env.ctx)).filter((e) => e.code === 'rec_done').map((e) => e.recordingId)).toEqual([a]);
+    expect(haEvents).toEqual([expect.objectContaining({ type: 'recording_finished', title: expect.any(String), channel: expect.any(String) })]);
     expect(await notices('livetv.rec.failed')).toEqual([]);
   });
 
@@ -696,10 +701,21 @@ describe('the tick', () => {
     expect((await env.pool.query("select kind, link from notifications where kind in ('livetv.rec.failed', 'livetv.rec.episode') order by kind")).rows)
       .toEqual([{ kind: 'livetv.rec.episode', link: `/live/recordings/${id}` }, { kind: 'livetv.rec.failed', link: `/live/recordings/${id}` }]);
     expect((await listEvents(env.ctx)).map((e) => e.code)).toEqual(expect.arrayContaining(['rec_partial', 'rec_storage_full']));
+    expect(haEvents.map((e) => e.type)).toEqual(['recording_finished']); // partial counts as finished
     // the stream is free: no recording uses the channel any more
     invalidateRecordingUses();
     const { recordingUses } = await import('../src/livetv/streams.js');
     expect(await recordingUses(env.ctx, nordlicht)).toBe(false);
+  });
+
+  it('a failed recording emits no Home Assistant event', async () => {
+    const id = await recording({ state: 'recording', mode: 'passthrough', start_at: new Date(Date.now() - 10 * MIN), end_at: new Date(Date.now() + HOUR) });
+    streams.set(nordlicht, view(nordlicht));
+    recorders.set(id, rec(id, nordlicht, { state: 'failed', error: 'stream_gone', bytes: 0, durationS: 0 }));
+    await tick();
+    await tick();
+    expect((await getRecording(env.ctx, id))!.state).toBe('failed');
+    expect(haEvents).toEqual([]);
   });
 
   it('a new recording fails storage_full while less than 2 GiB are free, or over the limit with nothing deletable', async () => {

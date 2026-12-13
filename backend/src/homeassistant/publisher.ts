@@ -9,10 +9,12 @@
  * Nothing here runs on the HTTP path or throws into a caller; errors log a short code, never a payload or a password.
  */
 import { randomBytes } from 'node:crypto';
+import { bus, type BusEvents } from '../bus.js';
 import type { Ctx } from '../ctx.js';
 import { broadcastLanguage, FALLBACK_LANGUAGE, type Language } from '../i18n.js';
 import { listLive } from '../live.js';
 import { connectMqtt, haConn, mqttErrorCode, type ConnectFn, type HaConn, type MqttLike } from './connect.js';
+import { serverParts } from './server.js';
 import { AVAIL, BASE, deviceKey, deviceTopics, diffPlayback, discovery, serverDiscovery, type DeviceTrack, type HaDevice, type PlaybackAttrs } from './model.js';
 
 export interface HaStatus { state: 'off' | 'connecting' | 'connected' | 'error'; error?: 'unreachable' | 'unauthorized' | 'invalid' | 'timeout' | 'unexpected'; since: string }
@@ -38,6 +40,12 @@ const BACKOFF_MIN_MS = 2_000;
 const BACKOFF_MAX_MS = 60_000;
 const END_MS = 3_000;
 const SERVER_EVENT = `${BASE}/server/event`;
+const SERVER_STREAMS = `${BASE}/server/streams`;
+const SERVER_SYSTEMCHECK = `${BASE}/server/systemcheck`;
+const SERVER_UPDATE = `${BASE}/server/update`;
+const SERVER_RECORDINGS = `${BASE}/server/recordings`;
+const SERVER_TICK_MS = 60_000;
+const SERVER_FORCE_MS = 300_000;
 
 type Log = { warn(o: object, m: string): void };
 type ErrorCode = NonNullable<HaStatus['error']>;
@@ -95,6 +103,11 @@ export function createPublisher(ctx: Ctx, deps: { connect?: ConnectFn; now?: () 
   let tickTimer: ReturnType<typeof setInterval> | undefined;
   let refreshTimer: ReturnType<typeof setInterval> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let serverTimer: ReturnType<typeof setInterval> | undefined;
+  /** the server values last handed to publishServer (per topic) and when everything was last published */
+  const serverLast = new Map<string, string>();
+  let serverForcedAt = 0;
+  let offEvents: (() => void) | undefined;
   let backoff = BACKOFF_MIN_MS;
   /** the last connect error; stays in the status until a connect succeeds */
   let lastError: ErrorCode | undefined;
@@ -361,6 +374,31 @@ export function createPublisher(ctx: Ctx, deps: { connect?: ConnectFn; now?: () 
     baseline = false;
   };
 
+  /** every server value of a source that answered; a failing source keeps its last value (nothing is published for it) */
+  const serverTick = async () => {
+    if (!running) return;
+    const p = await serverParts(ctx);
+    if (!running) return;
+    const force = now() - serverForcedAt >= SERVER_FORCE_MS;
+    const out: [string, string][] = [];
+    if (p.streams !== undefined) out.push([SERVER_STREAMS, String(p.streams)]);
+    if (p.systemcheck) {
+      out.push([SERVER_SYSTEMCHECK, p.systemcheck.level], [`${SERVER_SYSTEMCHECK}/attributes`, JSON.stringify({ failing: p.systemcheck.failing })]);
+    }
+    if (p.update) out.push([SERVER_UPDATE, p.update.on ? 'ON' : 'OFF'], [`${SERVER_UPDATE}/attributes`, JSON.stringify({ latest_version: p.update.version })]);
+    if (p.recordings !== undefined) out.push([SERVER_RECORDINGS, String(p.recordings)]);
+    for (const [topic, payload] of out) {
+      if (!force && serverLast.get(topic) === payload) continue;
+      serverLast.set(topic, payload);
+      api.publishServer(topic, payload, true);
+    }
+    if (force) serverForcedAt = now();
+  };
+
+  const onHaEvent = (e: BusEvents['ha.event'][0]) => {
+    api.serverEvent(e.type, { title: e.title, ...(e.mediaType ? { type: e.mediaType } : {}), ...(e.channel ? { channel: e.channel } : {}) });
+  };
+
   let tickQueued = false;
   let refreshQueued = false;
 
@@ -387,6 +425,11 @@ export function createPublisher(ctx: Ctx, deps: { connect?: ConnectFn; now?: () 
       tickQueued = true;
       void serial(async () => { tickQueued = false; await tick(); });
     }, TICK_MS);
+    serverForcedAt = 0;
+    serverTimer = setInterval(() => { void serial(serverTick); }, SERVER_TICK_MS);
+    void serial(serverTick);
+    bus.onT('ha.event', onHaEvent);
+    offEvents = () => { bus.off('ha.event', onHaEvent as (...a: unknown[]) => void); };
     open();
   };
 
@@ -395,8 +438,11 @@ export function createPublisher(ctx: Ctx, deps: { connect?: ConnectFn; now?: () 
     running = false;
     clearInterval(tickTimer);
     clearInterval(refreshTimer);
+    clearInterval(serverTimer);
     clearTimeout(retryTimer);
-    tickTimer = refreshTimer = retryTimer = undefined;
+    tickTimer = refreshTimer = serverTimer = retryTimer = undefined;
+    offEvents?.();
+    offEvents = undefined;
     const s = session;
     if (s) await close(s, clear);
     session = null;
@@ -404,12 +450,14 @@ export function createPublisher(ctx: Ctx, deps: { connect?: ConnectFn; now?: () 
     if (clear) {
       tracks = new Map();
       devStates.clear();
+      serverStates.clear();
+      serverLast.clear();
       devices = null;
       baseline = true;
     }
   };
 
-  return {
+  const api: Publisher = {
     start: () => serial(async () => {
       if (running) return;
       await begin();
@@ -453,4 +501,5 @@ export function createPublisher(ctx: Ctx, deps: { connect?: ConnectFn; now?: () 
       }
     },
   };
+  return api;
 }

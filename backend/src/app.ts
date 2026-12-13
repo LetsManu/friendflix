@@ -67,6 +67,7 @@ import { animeRoutes } from './routes/anime.js';
 import { sourceRoutes } from './routes/sources.js';
 import { aboutRoutes } from './routes/about.js';
 import { healthRoutes } from './routes/health.js';
+import { homeassistantRoutes } from './routes/homeassistant.js';
 import { systemcheckRoutes } from './routes/systemcheck.js';
 import { hygieneRoutes } from './routes/hygiene.js';
 import { adminItemRoutes } from './routes/adminItems.js';
@@ -358,6 +359,7 @@ export async function buildApp(ctx: Ctx, extra: Extra = {}): Promise<FastifyInst
   sourceRoutes(app, ctx, testSourceKey);
   aboutRoutes(app, ctx);
   healthRoutes(app, ctx);
+  homeassistantRoutes(app, ctx);
   systemcheckRoutes(app, ctx);
   authentikRepairRoutes(app, ctx);
   hygieneRoutes(app, ctx);

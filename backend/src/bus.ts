@@ -11,6 +11,8 @@ export interface BusEvents {
   'request.created': [{ userId: string }];
   /** neutral media server event, after media/events.ts handled it */
   'media.event': [MediaEvent];
+  /** server facts for Home Assistant (no user): published by the publisher instance only */
+  'ha.event': [{ type: 'request_available' | 'recording_finished'; title: string; mediaType?: 'movie' | 'tv'; channel?: string }];
 }
 class TypedBus extends EventEmitter {
   emitT<K extends keyof BusEvents>(k: K, ...a: BusEvents[K]) {

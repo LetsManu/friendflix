@@ -216,9 +216,10 @@ describe('Home Assistant publisher', () => {
     const d = await addDevice('Wohnzimmer TV');
     await setLive(ctx, movie(d));
     const { p, b } = await running();
-    p.publishServer('friendflix/server/streams', '1', true);
     const sent = new Set(b.pubs().filter((o) => o.retain && o.payload !== '' && o.topic !== AVAIL).map((o) => o.topic!));
-    expect(sent.size).toBe(2 + 5 + 2 + 1); // device configs, server configs, device state + attributes, one server state
+    const values = [...sent].filter((t) => t.startsWith('friendflix/server/'));
+    expect(values).toContain('friendflix/server/streams');
+    expect(sent.size).toBe(2 + 5 + 2 + values.length); // device configs, server configs, device state + attributes, the server values the loop published
     const from = b.ops.length;
     conf = on({ HA_ENABLED: 'false' });
     await p.apply();

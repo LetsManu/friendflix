@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { randomUUID } from 'node:crypto';
 import { conversionLimit, dropReservation, holdback, reserveConversion } from '../convbudget.js';
+import { bus } from '../bus.js';
 import { recordError } from '../errorlog.js';
 import type { Ctx } from '../ctx.js';
 import { m } from '../i18n.js';
@@ -471,6 +472,7 @@ async function collect(ctx: Ctx, r: RecRow, e: RecorderView): Promise<void> {
   invalidateRecordingUses();
   const ch = r.channel_id ? { channelId: r.channel_id } : {};
   await event(ctx, { level: state === 'done' ? 'info' : state === 'partial' ? 'warn' : 'error', code: state === 'done' ? 'rec_done' : state === 'partial' ? 'rec_partial' : 'rec_failed', ...ch, recordingId: r.id, ...(error ? { reason: error } : {}), ...(gaps.length ? { n: gaps.length } : {}) });
+  if (state === 'done' || state === 'partial') bus.emitT('ha.event', { type: 'recording_finished', title: row.title, ...(row.channel_name ? { channel: row.channel_name } : {}) });
   if (state !== 'done') await noticeFailed(ctx, row, state, error, gaps.length);
   if (error === 'storage_full') await noticeStorageFull(ctx, row);
   // one mail per recording (type `recording`): a partial one already mailed its notice above, so a series episode mails only when it

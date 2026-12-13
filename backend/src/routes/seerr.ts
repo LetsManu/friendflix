@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { Readable } from 'node:stream';
 import { z } from 'zod';
 import { audit } from '../audit.js';
+import { bus } from '../bus.js';
 import type { Ctx } from '../ctx.js';
 import { effectiveLanguage, LANGUAGES, m } from '../i18n.js';
 import { localizeStored, notify } from '../notify.js';
@@ -351,6 +352,7 @@ export function seerrRoutes(app: FastifyInstance, ctx: Ctx) {
       // the requester's own notice is also a mail (type `available`); the broadcast below is never mailed
       for (const r of rows) await notify(ctx, { userId: r.user_id, kind: 'available', title: m('title.available', { title: r.title }), link: '/requests', dedupe: `avail-${r.seerr_request_id}`, mail: 'available' });
       await notify(ctx, { userId: null, kind: 'available_all', title: m('title.availableAll', { title }), link: '/', dedupe: `availall-${mt}-${tmdbId ?? dedupeTitle}`, external: true });
+      bus.emitT('ha.event', { type: 'request_available', title: named ?? '', ...(mt === 'movie' || mt === 'tv' ? { mediaType: mt } : {}) });
       if (tmdbId && mt) await seerrHooks.run(ctx, { type: 'available', tmdbId, mediaType: mt });
     } else if (type === 'MEDIA_PENDING') {
       await notify(ctx, { userId: null, kind: 'request_pending', title: m('request.pending', { title }), link: '/admin/requests', dedupe: `pending-${rid ?? dedupeTitle}`, external: true });
