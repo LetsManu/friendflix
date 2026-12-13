@@ -11,7 +11,7 @@ import { MemoryKV } from '../src/kv.js';
 import { setLive, type Live } from '../src/live.js';
 import { cfg as baseCfg, resetDb } from './helpers.js';
 
-const PASSWORD = 'geheim-passwort-4711';
+const PASSWORD = 'pw-pw-pw-pw-pw';
 const PREFIX = 'homeassistant';
 const on = (o: Partial<Config> = {}): Config =>
   ({ ...baseCfg, HA_ENABLED: 'true', HA_MQTT_HOST: '192.0.2.10', HA_MQTT_USER: 'friendflix', HA_MQTT_PASSWORD: PASSWORD, ...o });
@@ -279,7 +279,7 @@ describe('Home Assistant publisher', () => {
   }
 
   for (const [what, change] of [
-    ['the password', { HA_MQTT_PASSWORD: 'neues-passwort-0815' }],
+    ['the password', { HA_MQTT_PASSWORD: 'neu-neu-neu-neu' }],
     ['the user', { HA_MQTT_USER: 'ha-user' }],
     ['the port', { HA_MQTT_PORT: 1884 }],
     ['TLS', { HA_MQTT_TLS: 'true' }],

@@ -110,3 +110,6 @@ cb2e224d2e75360cc69b8dae35890adde7793fe3:backend/test/installed.test.ts:generic-
 cb2e224d2e75360cc69b8dae35890adde7793fe3:backend/test/redeploy.test.ts:generic-api-key:15
 # the shared test fixture INTERNAL_SECRET, in the first commit of the Live TV GPU switch's backend test before it read it from cfg; not a secret
 8a5859caaffb8a10ead85b5679b5c67ed8a19d50:backend/test/livetv-gpu.test.ts:generic-api-key:10
+# the Home Assistant publisher test's made-up broker passwords (backend/test/homeassistant-publisher.test.ts) in the commits before they became low-entropy fixtures; not secrets
+c07a59cb63bd7b4415d00f2ad800eef2a5277124:backend/test/homeassistant-publisher.test.ts:generic-api-key:14
+4935b563bba4cb9198b5866d228495b51779687d:backend/test/homeassistant-publisher.test.ts:generic-api-key:281
