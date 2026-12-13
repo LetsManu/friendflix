@@ -11,23 +11,26 @@ const cfg = (o: Record<string, string> = {}): Config => loadConfig({ ...BOOT, HA
 
 type Handler = (...a: unknown[]) => void;
 /** a fake client; `script` runs once the probe has registered its handlers */
-function fake(script: (emit: (ev: string, ...a: unknown[]) => void, published: string[]) => void): { fn: ConnectFn; ended: () => boolean } {
+function fake(script: (emit: (ev: string, ...a: unknown[]) => void, published: string[]) => void): { fn: ConnectFn; ended: () => boolean; force: () => boolean | undefined; wills: unknown[] } {
   let ended = false;
-  const fn: ConnectFn = () => {
+  let force: boolean | undefined;
+  const wills: unknown[] = [];
+  const fn: ConnectFn = (_c, will) => {
+    wills.push(will);
     const h = new Map<string, Handler>();
     const published: string[] = [];
     const c: MqttLike = {
       connected: true,
-      publish: (t, p, _o, cb) => { published.push(`${t}=${p}`); cb?.(); },
+      publish: (t, p, o, cb) => { published.push(`${t}=${p} qos${o.qos} retain=${o.retain}`); cb?.(); },
       subscribe: () => undefined,
       unsubscribe: () => undefined,
       on: (ev, f) => { h.set(ev, f); },
-      end: () => { ended = true; },
+      end: (f) => { ended = true; force = f; },
     };
     queueMicrotask(() => script((ev, ...a) => h.get(ev)?.(...a), published));
     return c;
   };
-  return { fn, ended: () => ended };
+  return { fn, ended: () => ended, force: () => force, wills };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -52,12 +55,14 @@ describe('haConn', () => {
 
 describe('probeHomeAssistant', () => {
   const secret = cfg({ HA_MQTT_PASSWORD: 'geheim-passwort' });
-  it('connect publishes the availability topic and is ok', async () => {
+  it('connect publishes a non-retained probe message and is ok', async () => {
     let got: string[] = [];
     const f = fake((emit, published) => { emit('connect'); got = published; });
     expect(await probeHomeAssistant(secret, f.fn)).toEqual({ ok: true, code: 'ok' });
-    expect(got).toEqual(['friendflix/status=online']);
+    expect(got).toEqual(['friendflix/probe=ok qos1 retain=false']); // never the status topic, never retained
+    expect(f.wills).toEqual([undefined]); // no last will
     expect(f.ended()).toBe(true);
+    expect(f.force()).toBe(false); // graceful end
   });
   it('a CONNACK refusal is unauthorized', async () => {
     const f = fake((emit) => emit('error', Object.assign(new Error('Connection refused: Not authorized'), { code: 5 })));

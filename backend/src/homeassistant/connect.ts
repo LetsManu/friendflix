@@ -32,7 +32,7 @@ export function haConn(cfg: Config): HaConn | null {
   };
 }
 
-export type ConnectFn = (c: HaConn, will: { topic: string; payload: string }) => MqttLike;
+export type ConnectFn = (c: HaConn, will?: { topic: string; payload: string }) => MqttLike;
 
 /** MQTT.js connect with the last will retained; no automatic reconnect (the publisher owns the backoff) */
 export const connectMqtt: ConnectFn = (c, will) =>
@@ -45,7 +45,7 @@ export const connectMqtt: ConnectFn = (c, will) =>
     ...(c.password ? { password: c.password } : {}),
     reconnectPeriod: 0,
     connectTimeout: 5000,
-    will: { topic: will.topic, payload: Buffer.from(will.payload), qos: 1, retain: true },
+    ...(will ? { will: { topic: will.topic, payload: Buffer.from(will.payload), qos: 1 as const, retain: true } } : {}),
   }) as unknown as MqttLike;
 
 const PROBE_MS = 5000;
@@ -63,7 +63,7 @@ function failure(e: unknown): ProbeResult {
   return fail('unreachable');
 }
 
-/** Connects, publishes `friendflix/status` online (retained) and ends. Never throws; `detail` never holds the password. */
+/** Connects without a will, publishes a non-retained `ok` to `friendflix/probe` (never the status topic) and ends gracefully. Never throws; `detail` never holds the password. */
 export async function probeHomeAssistant(cfg: Config, connect: ConnectFn = connectMqtt): Promise<ProbeResult> {
   const c = haConn(cfg);
   if (!c) return fail('invalid', 'not_set');
@@ -74,15 +74,15 @@ export async function probeHomeAssistant(cfg: Config, connect: ConnectFn = conne
       if (done) return;
       done = true;
       clearTimeout(timer);
-      try { client?.end(true); } catch { /* already closed */ }
+      try { client?.end(false); } catch { /* already closed */ }
       resolve(r);
     };
     const timer = setTimeout(() => finish(fail('timeout')), PROBE_MS);
     try {
-      client = connect(c, { topic: 'friendflix/status', payload: 'offline' });
+      client = connect(c);
       client.on('connect', () => {
         try {
-          client!.publish('friendflix/status', 'online', { qos: 1, retain: true }, (e) => finish(e ? failure(e) : OK));
+          client!.publish('friendflix/probe', 'ok', { qos: 1, retain: false }, (e) => finish(e ? failure(e) : OK));
         } catch (e) {
           finish(failure(e));
         }
