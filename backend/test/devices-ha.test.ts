@@ -105,5 +105,9 @@ describe('Live.kids on a portal report', () => {
     const adult = await getLive(env.ctx, uid, 'ps-ha-adult-001');
     expect(adult).not.toBeNull();
     expect(adult).not.toHaveProperty('kids');
+    expect(adult).not.toHaveProperty('probe');
+    // a TV diagnostic probe's start marks its record, so the Home Assistant publisher never shows it
+    expect(await playbackReport(env.ctx, 'Playing', { ...body('ps-ha-probe-001'), probe: true }, await who(owner))).toEqual({ ok: true });
+    expect(await getLive(env.ctx, uid, 'ps-ha-probe-001')).toMatchObject({ probe: true });
   });
 });

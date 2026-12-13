@@ -113,6 +113,7 @@ export async function playbackReport(ctx: Ctx, kind: PlaybackKind, b: PlaybackRe
     const fresh: Live = {
       userId: user.id, userName: user.name, profileName: who.profile?.is_owner ? undefined : who.profile?.name, kids: Boolean(who.profile?.kids) || undefined, itemId: b.itemId, title: item.name, seriesName: item.seriesName, seriesId: item.seriesId, type: item.type ?? 'Unknown',
       positionTicks: ticks, runtimeTicks: item.runtimeTicks, isPaused: false, playSessionId: b.playSessionId, updatedAt: Date.now(), source: 'portal', deviceId: who.deviceId,
+      ...(b.probe ? { probe: true as const } : {}),
     };
     live = fresh;
     if (kind !== 'Playing/Stopped') {
@@ -137,7 +138,7 @@ export async function playbackReport(ctx: Ctx, kind: PlaybackKind, b: PlaybackRe
     if (item) live = { ...live, title: live.title || item.name, seriesName: item.seriesName, seriesId: item.seriesId, type: item.type ?? 'Unknown', runtimeTicks: item.runtimeTicks };
   }
   const prev = live.updatedAt;
-  live = { ...live, positionTicks: ticks, isPaused: b.isPaused, updatedAt: Date.now() };
+  live = { ...live, positionTicks: ticks, isPaused: b.isPaused, updatedAt: Date.now(), ...(b.probe ? { probe: true as const } : {}) };
   if (kind === 'Playing' || (kind !== 'Playing/Stopped' && !live.playMethod)) {
     // Block 22: play method (client) + the reason the server gave at /info time, device and server identity for the admin view
     const raw = await ctx.kv.get(`pbinfo:${user.id}:${b.playSessionId}`).catch(() => null);

@@ -170,6 +170,41 @@ describe('diffPlayback', () => {
     expect(JSON.stringify([r.states, r.events, [...r.next.values()]])).not.toContain('Drache');
   });
 
+  it('kids session never publishes: kids reporting switched off mid-session stops it with no media attrs', () => {
+    const kidsLive = live({ playSessionId: 'ps-k', profileName: 'Kinder', kids: true, title: 'Der kleine Drache', itemId: 'item-k' });
+    const d = run();
+    d([kidsLive], T0, { kids: true });
+    const r = d([{ ...kidsLive, positionTicks: 40 * TICKS }], T0 + 40_000, { kids: false });
+    expect(r.events).toHaveLength(1);
+    expect(r.events[0]).toEqual({
+      key: KEY, event: 'stopped',
+      attrs: {
+        type: null, title: null, series: null, season: null, episode: null, channel: null, profile: null, runtime_s: null, position_s: null,
+        started_at: null, via: null, device: 'Wohnzimmer TV', device_key: KEY,
+      },
+    });
+    expect(r.states).toMatchObject([{ state: 'idle', attrs: { title: null } }]);
+    const out = JSON.stringify([r.states, r.events, [...r.next.values()]]);
+    expect(out).not.toContain('Drache');
+    expect(out).not.toContain('Kinder');
+  });
+
+  it('probe plays never publish', () => {
+    const d = run();
+    d([], T0);
+    const probe = live({ playSessionId: 'ps-probe', probe: true });
+    let r = d([probe], T0 + 2000);
+    expect(r.states).toEqual([]);
+    expect(r.events).toEqual([]);
+    expect(r.next.get(KEY)).toMatchObject({ ps: null, state: 'idle' });
+    // a real play beside a probe shows alone, and the probe's end adds nothing
+    r = d([probe, live()], T0 + 4000);
+    expect(r.events.map((e) => [e.event, e.attrs.title])).toEqual([['started', 'Der lange Weg']]);
+    r = d([live()], T0 + 6000);
+    expect(r.states).toEqual([]);
+    expect(r.events).toEqual([]);
+  });
+
   it('two sessions on one device: the newer shows; when it ends the older shows with no started event', () => {
     const d = run();
     const a = live({ playSessionId: 'ps-a', title: 'Film A' });

@@ -11,6 +11,8 @@ export interface Live {
   profileName?: string;
   /** the active profile is a kids profile (Home Assistant publisher withholds titles); absent = not kids */
   kids?: boolean;
+  /** written by a TV diagnostic probe's report (`probe: true` in the body): a test play, never published to Home Assistant; absent = a real play */
+  probe?: true;
   itemId: string;
   title: string;
   seriesName?: string;

@@ -42,9 +42,13 @@ export type PlayEvent = 'started' | 'paused' | 'resumed' | 'stopped';
 /**
  * What the publisher last published for a device. `attrs` are the published ones (a throttled position stays behind).
  * `seen`: first-seen time per play session currently on the device (the shown one and any older one it hides), so the
- * newest by start shows and an older one shows again without a `started` event; diffPlayback maintains it.
+ * newest by start shows and an older one shows again without a `started` event. `kids`: the shown session is a kids
+ * profile's (published while `opts.kids` was on); its `stopped` after the switch went off carries no media attrs.
+ * Only diffPlayback builds tracks; the publisher passes `next` back unchanged.
  */
-export interface DeviceTrack { ps: string | null; state: PlayState; attrs: PlaybackAttrs; startedAt: number | null; lastPositionAt: number; seen?: Record<string, number> }
+export interface DeviceTrack {
+  ps: string | null; state: PlayState; attrs: PlaybackAttrs; startedAt: number | null; lastPositionAt: number; seen: Record<string, number>; kids: boolean;
+}
 
 // ---- topics ----
 
@@ -110,7 +114,7 @@ export function serverDiscovery(prefix: string, lang: Language): { topic: string
 
 // ---- playback diff ----
 
-const idleAttrs = (d: HaDevice): PlaybackAttrs => ({
+const idleAttrs = (d: Pick<HaDevice, 'name' | 'key'>): PlaybackAttrs => ({
   type: null, title: null, series: null, season: null, episode: null, channel: null, profile: null, runtime_s: null, position_s: null,
   started_at: null, via: null, device: d.name, device_key: d.key,
 });
@@ -147,7 +151,7 @@ const has = (o: Record<string, number> | undefined, k: string): o is Record<stri
  * (`position_s` alone at most every 30 s); `events` follow the spec "When playback events fire". Events are about the
  * session the device shows: a new one = `started` (after `stopped` for the one it replaces); the shown one gone = `stopped`
  * with its last attrs; an older session showing again after the newer ended gets no `started`. Kids lives are dropped
- * before anything else while `opts.kids` is off, so none of their data reaches a state, event or track.
+ * before anything else while `opts.kids` is off, so none of their data reaches a state, event or track; so are probe plays.
  */
 export function diffPlayback(
   prev: ReadonlyMap<string, DeviceTrack>, lives: readonly Live[], devices: readonly HaDevice[], opts: { kids: boolean; now: number },
@@ -155,7 +159,7 @@ export function diffPlayback(
   const byDevice = new Map(devices.map((d) => [`${d.userId}\n${d.deviceId}`, d]));
   const onDevice = new Map<string, Map<string, Live>>();
   for (const l of lives) {
-    if (!l.deviceId || l.source === 'jellyfin' || (l.kids && !opts.kids)) continue;
+    if (!l.deviceId || l.source === 'jellyfin' || l.probe || (l.kids && !opts.kids)) continue;
     const d = byDevice.get(`${l.userId}\n${l.deviceId}`);
     if (!d) continue;
     const m = onDevice.get(d.key) ?? new Map<string, Live>();
@@ -191,16 +195,20 @@ export function diffPlayback(
     const state: PlayState = !shown ? 'idle' : shown.isPaused && shown.source !== 'livetv' ? 'paused' : 'playing';
     const attrs = shown ? attrsOf(shown, d, startedAt!) : idleAttrs(d);
 
-    if (p && prevPs !== null && prevPs !== ps) events.push({ key: d.key, event: 'stopped', attrs: p.attrs });
+    // a kids session published while kids reporting was on stops without its media once the switch is off
+    if (p && prevPs !== null && prevPs !== ps) {
+      events.push({ key: d.key, event: 'stopped', attrs: p.kids && !opts.kids ? idleAttrs({ name: p.attrs.device, key: p.attrs.device_key }) : p.attrs });
+    }
     if (ps !== null && ps !== prevPs && (prevPs === null || !has(p?.seen, ps))) events.push({ key: d.key, event: 'started', attrs });
     else if (p && ps !== null && ps === prevPs && state !== p.state) events.push({ key: d.key, event: state === 'paused' ? 'paused' : 'resumed', attrs });
 
     const changed = !p || p.state !== state || !sameButPosition(p.attrs, attrs);
     const publish = changed || (p.attrs.position_s !== attrs.position_s && opts.now - p.lastPositionAt >= POSITION_EVERY_MS);
     if (publish) states.push({ key: d.key, state, attrs });
+    const kids = shown?.kids === true;
     next.set(d.key, publish
-      ? { ps, state, attrs, startedAt, lastPositionAt: opts.now, seen }
-      : { ps, state, attrs: p!.attrs, startedAt, lastPositionAt: p!.lastPositionAt, seen });
+      ? { ps, state, attrs, startedAt, lastPositionAt: opts.now, seen, kids }
+      : { ps, state, attrs: p!.attrs, startedAt, lastPositionAt: p!.lastPositionAt, seen, kids });
   }
   return { next, states, events };
 }
