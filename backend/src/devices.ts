@@ -4,10 +4,10 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import { revokeCasts } from './cast.js';
 import type { Ctx } from './ctx.js';
-import { noteClientKind } from './deviceKind.js';
+import { deviceLabel, noteClientKind } from './deviceKind.js';
 import { revokeDownloads } from './downloads.js';
 import { revokeLiveTokens } from './livetv/tokens.js';
-import { m, msg, userLanguage, type Language } from './i18n.js';
+import { m, userLanguage } from './i18n.js';
 import { notify } from './notify.js';
 import { deletePushSubscriptions } from './push.js';
 import { forgetAuth } from './routes/internal.js';
@@ -17,12 +17,7 @@ import { SESSION_PREFIX, hashOfSessionKey, scanSessions, sessionHash, sessionKey
 
 export const DEVICE_COOKIE = 'ff_dev';
 
-/** Device name from the user agent, in the account's language (stored once, when the device registers). */
-export const deviceLabel = (ua: string, lang: Language = 'de') => {
-  const os = /Windows|Android|iPhone|iPad|Mac OS X|Linux/.exec(ua)?.[0] ?? msg(lang, 'device.unknownOs');
-  const browser = /Edg|Firefox|Chrome|Safari/.exec(ua)?.[0] ?? 'Browser';
-  return msg(lang, 'device.label', { browser, os }).slice(0, 60);
-};
+export { deviceLabel } from './deviceKind.js';
 
 /** First device of a user is trusted automatically; every further device needs approval. */
 export async function registerDevice(ctx: Ctx, req: FastifyRequest, reply: FastifyReply, userId: string, secure: boolean) {
