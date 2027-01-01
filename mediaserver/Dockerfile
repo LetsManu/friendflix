@@ -52,7 +52,7 @@ FROM scratch AS intel-opencl-arm64
 FROM intel-opencl-${TARGETARCH} AS intel-opencl
 
 # --- the image: Ferrofin v1.5.2, pinned by digest (the multi-arch index; bump tag + digest together) ---
-FROM ghcr.io/mangoleaf/ferrofin:v1.5.2@sha256:c00fe34634d7f886888c027cd0552d990a4c9cd918b45c2fce96d5963aca26d5
+FROM ghcr.io/mangoleaf/ferrofin:v1.5.3@sha256:aa5d208621c8fffefd131753334dd17528d4a4240adc4a34e62c478876766135
 ARG TARGETARCH
 # the image commit (CI: the newest commit that changed this image's inputs, .github/images.json; `dev` locally): only in the
 # revision label below, not as an ENV (the managed media server's env stays as Ferrofin sets it)
