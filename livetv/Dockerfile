@@ -20,7 +20,7 @@ RUN npm run build -w livetv
 # srtgate: built against Debian's libsrt (OpenSSL flavour), its flags from pkg-config (srt.pc); its selftest runs in-process
 # callers on loopback (right pair accepted, wrong passphrase refused, another port's stream id refused, a second sender refused,
 # the ban and its exemptions) and fails the build otherwise.
-FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS srtgate
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS srtgate
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc make libc6-dev pkg-config libsrt-openssl-dev \
   && rm -rf /var/lib/apt/lists/*
@@ -32,7 +32,7 @@ RUN make -C /src clean all \
 # The Jellyfin repository key, checked before apt may trust it: the file must hold exactly one primary key, with the pinned
 # fingerprint (a swapped key or an extra appended one fails the build); then it is dearmored for apt's signed-by (no keyring
 # import: gpg 2.2 would start gpg-agent, which bookworm-slim does not ship).
-FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS jellyfin-key
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS jellyfin-key
 ARG JELLYFIN_KEY_FPR=4918AABC486CA052358D778D49023CD01DE21A7B
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl gpg \
@@ -43,7 +43,7 @@ RUN apt-get update \
   && gpg --batch --dearmor < /tmp/jellyfin.asc > /jellyfin.gpg \
   && test -s /jellyfin.gpg
 
-FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 # the image commit: the newest commit that changed this image's inputs (CI passes it with SOURCE_DATE_EPOCH = its commit time,
 # .github/images.json); `dev` locally
 ARG FF_IMAGE_COMMIT=dev
